@@ -1,0 +1,133 @@
+import { Badge } from '@/components/ui/badge'
+import { Card, CardHeader, CardTitle } from '@/components/ui/card'
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table'
+import type { Bot, Status } from '@/lib/fleet'
+import { relative, stateLabel, version } from '@/lib/format'
+
+const STATUS: Record<
+  Status,
+  { label: string; tone: 'success' | 'info' | 'warning' | 'destructive' | 'muted' }
+> = {
+  working: { label: 'Working', tone: 'info' },
+  idle: { label: 'Idle', tone: 'success' },
+  needs_setup: { label: 'Needs setup', tone: 'warning' },
+  needs_sign_in: { label: 'Needs sign-in', tone: 'warning' },
+  offline: { label: 'Not answering', tone: 'destructive' },
+  connecting: { label: 'Connecting', tone: 'muted' },
+  stopped: { label: 'Stopped', tone: 'muted' },
+}
+
+export function FleetTable({ bots }: { bots: Bot[] }) {
+  return (
+    <Card>
+      <CardHeader className="pb-4">
+        <CardTitle>Fleet</CardTitle>
+      </CardHeader>
+      {bots.length === 0 ? (
+        <p className="border-t border-border p-5 text-body-sm text-muted-foreground">
+          No bot yet. Start one with <code className="text-code">amaru-bot run</code>, or list it in{' '}
+          <code className="text-code">auauah.yaml</code>.
+        </p>
+      ) : (
+        <div className="border-t border-border">
+          <Table>
+            <TableHeader>
+              <TableRow>
+                <TableHead>Bot</TableHead>
+                <TableHead>Status</TableHead>
+                <TableHead>Working on</TableHead>
+                <TableHead>Queued</TableHead>
+                <TableHead>Blocked</TableHead>
+                <TableHead>In review</TableHead>
+                <TableHead>Version</TableHead>
+              </TableRow>
+            </TableHeader>
+            <TableBody>
+              {bots.map((bot) => (
+                <Row key={bot.name} bot={bot} />
+              ))}
+            </TableBody>
+          </Table>
+        </div>
+      )}
+    </Card>
+  )
+}
+
+function Row({ bot }: { bot: Bot }) {
+  const { label, tone } = STATUS[bot.status]
+  return (
+    <TableRow>
+      <TableCell>
+        <Name bot={bot} />
+        <div className="text-label font-normal text-muted-foreground">{bot.repos.join(', ')}</div>
+      </TableCell>
+      <TableCell>
+        <Badge tone={tone}>{label}</Badge>
+      </TableCell>
+      <TableCell className="min-w-56">
+        <Work bot={bot} />
+      </TableCell>
+      <TableCell>{bot.queued}</TableCell>
+      <TableCell>{bot.blocked}</TableCell>
+      <TableCell>{bot.in_review}</TableCell>
+      <TableCell className="whitespace-nowrap text-muted-foreground">
+        {version(bot.version, bot.revision)}
+      </TableCell>
+    </TableRow>
+  )
+}
+
+function Name({ bot }: { bot: Bot }) {
+  if (!bot.url || bot.status === 'stopped') return <span className="font-medium">{bot.name}</span>
+  return (
+    <a
+      href={bot.url}
+      target="_blank"
+      rel="noreferrer"
+      className="font-medium text-primary hover:underline"
+    >
+      {bot.name}
+    </a>
+  )
+}
+
+function Work({ bot }: { bot: Bot }) {
+  if (bot.status === 'offline') {
+    return (
+      <span className="text-muted-foreground">
+        {bot.error}
+        {bot.seen_at && ` (last answer ${relative(bot.seen_at)})`}
+      </span>
+    )
+  }
+  if (bot.status === 'stopped' || bot.working.length === 0) {
+    return <span className="text-muted-foreground">Nothing</span>
+  }
+  return (
+    <ul className="flex flex-col gap-1">
+      {bot.working.map((ticket) => (
+        <li key={ticket.id}>
+          <a
+            href={`${bot.url}/#/tickets/${ticket.id}`}
+            target="_blank"
+            rel="noreferrer"
+            className="hover:underline"
+          >
+            {ticket.title}
+          </a>
+          <div className="text-label font-normal text-muted-foreground">
+            {ticket.reference} · {stateLabel(ticket.state)}
+          </div>
+        </li>
+      ))}
+    </ul>
+  )
+}
