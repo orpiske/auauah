@@ -1,0 +1,19 @@
+# Auauah works without this file. Copy it to auauah.yaml, or to
+# ~/.config/auauah/auauah.yaml, and uncomment what you change. These are the defaults.
+
+# Where the page is. Auauah has no login: use 0.0.0.0:8700 only on a network
+# you trust.
+# listen: 127.0.0.1:8700
+
+# The command that finds the bots on this machine. Set it to "" to show only
+# the bots listed below.
+# amaru_bot: amaru-bot
+
+# Seconds between two reads of the bots.
+# poll_seconds: 10
+
+# Bots that amaru-bot did not start, on this machine or another one.
+# bots:
+#   - name: wanaku
+#     url: http://192.168.1.20:8765
+#     token: the token its page asks for
