@@ -1,0 +1,178 @@
+//! What Auauah reads from one bot's API. Bots run different versions, so
+//! unknown fields are ignored and missing ones get a default.
+
+use anyhow::{Context, Result, anyhow, bail};
+use chrono::{DateTime, Utc};
+use reqwest::StatusCode;
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde_json::Value;
+use std::time::Duration;
+
+const TIMEOUT: Duration = Duration::from_secs(5);
+/// Tickets on one page at most, as the bots allow.
+const PER_PAGE: usize = 100;
+/// Pages read at most; no person looks at more unfinished tickets.
+const PAGES: usize = 10;
+
+/// The bot refused the token.
+#[derive(Debug)]
+pub struct Refused;
+
+impl std::fmt::Display for Refused {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The bot refused the token")
+    }
+}
+
+impl std::error::Error for Refused {}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Info {
+    pub version: String,
+    pub revision: Option<String>,
+    pub projects: Vec<Project>,
+    pub states: Vec<TicketState>,
+    pub setup_needed: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Project {
+    pub repo: String,
+    /// The agents the project cannot work without that are signed out.
+    pub waiting_for_sign_in: Vec<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct TicketState {
+    pub name: String,
+    pub active: bool,
+    pub terminal: bool,
+}
+
+#[derive(Clone, Debug, Default, Deserialize, Serialize)]
+#[serde(default)]
+pub struct Ticket {
+    pub id: i64,
+    pub reference: String,
+    pub title: String,
+    pub state: String,
+    /// Why it is blocked.
+    pub reason: Option<String>,
+    pub agent: Option<String>,
+    pub issue_url: String,
+    pub pr_url: Option<String>,
+    pub updated_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct Page {
+    tickets: Vec<Ticket>,
+    total: usize,
+}
+
+/// A question, an approval or another request that waits for a person.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(default)]
+pub struct Request {
+    pub ticket_id: i64,
+    pub repo: String,
+    pub number: u64,
+    pub kind: String,
+    pub request: Value,
+    pub created_at: Option<DateTime<Utc>>,
+}
+
+/// One read of a bot.
+#[derive(Clone, Debug, Default)]
+pub struct Reading {
+    pub info: Info,
+    /// The unfinished tickets, the newest first.
+    pub tickets: Vec<Ticket>,
+    pub requests: Vec<Request>,
+}
+
+pub fn http() -> Result<reqwest::Client> {
+    // The bots are on this machine or the local network: never use a proxy.
+    let client = reqwest::Client::builder().timeout(TIMEOUT).no_proxy();
+    client.build().context("cannot set up the HTTP client")
+}
+
+pub async fn read(http: &reqwest::Client, url: &str, token: Option<&str>) -> Result<Reading> {
+    let info: Info = get(http, url, "/api/info", token).await?;
+    let states: Vec<&str> = info
+        .states
+        .iter()
+        .filter(|s| !s.terminal)
+        .map(|s| s.name.as_str())
+        .collect();
+    let states = states.join(",");
+    let (tickets, requests) = tokio::try_join!(
+        tickets(http, url, &states, token),
+        get::<Vec<Request>>(http, url, "/api/interventions?open=true", token),
+    )?;
+    Ok(Reading {
+        info,
+        tickets,
+        requests,
+    })
+}
+
+/// Every ticket in one of `states`, page by page.
+async fn tickets(
+    http: &reqwest::Client,
+    url: &str,
+    states: &str,
+    token: Option<&str>,
+) -> Result<Vec<Ticket>> {
+    let mut all = Vec::new();
+    for page in 1..=PAGES {
+        let path = format!("/api/tickets?page={page}&per_page={PER_PAGE}&state={states}");
+        let found: Page = get(http, url, &path, token).await?;
+        let last = found.tickets.len() < PER_PAGE;
+        all.extend(found.tickets);
+        if last || all.len() >= found.total {
+            break;
+        }
+    }
+    Ok(all)
+}
+
+async fn get<T: DeserializeOwned>(
+    http: &reqwest::Client,
+    url: &str,
+    path: &str,
+    token: Option<&str>,
+) -> Result<T> {
+    let mut request = http.get(format!("{}{path}", url.trim_end_matches('/')));
+    if let Some(token) = token {
+        request = request.bearer_auth(token);
+    }
+    let response = request.send().await.map_err(|e| {
+        if e.is_timeout() {
+            anyhow!("No answer in time")
+        } else {
+            anyhow!("Cannot be reached")
+        }
+    })?;
+    match response.status() {
+        StatusCode::UNAUTHORIZED => Err(Refused.into()),
+        status if !status.is_success() => bail!("The bot answered {status}"),
+        _ => {
+            let answer = response.json().await.map_err(reqwest::Error::without_url);
+            answer.context("Cannot read the answer")
+        }
+    }
+}
+
+impl Reading {
+    /// Whether the bot works on `ticket` now, rather than keeping it queued
+    /// or waiting for a review or a person.
+    pub fn works_on(&self, ticket: &Ticket) -> bool {
+        let mut states = self.info.states.iter();
+        ticket.state != "QUEUED" && states.any(|s| s.active && s.name == ticket.state)
+    }
+}

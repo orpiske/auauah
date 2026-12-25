@@ -1,0 +1,327 @@
+//! The state of all the bots, kept in memory, and the loop that reads it.
+
+use crate::{
+    amaru_bot, attention,
+    client::{self, Reading, Refused},
+    settings::Settings,
+};
+use anyhow::Result;
+use chrono::{DateTime, Utc};
+use serde::Serialize;
+use std::{
+    collections::BTreeMap,
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
+    time::{Duration, Instant},
+};
+
+/// How often `amaru-bot` is asked which bots there are.
+const DISCOVERY: Duration = Duration::from_secs(30);
+const RUNNING: &str = "running";
+
+/// Where a bot is, from `amaru-bot` or the settings file.
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct Found {
+    /// The container's state.
+    state: String,
+    url: Option<String>,
+    image: Option<String>,
+    /// Whether `amaru-bot` knows the bot, and so its token.
+    local: bool,
+}
+
+#[derive(Clone, Debug)]
+struct Bot {
+    found: Found,
+    token: Option<String>,
+    /// The last good read, kept while the bot does not answer.
+    last: Option<(DateTime<Utc>, Reading)>,
+    /// Why the newest read failed.
+    error: Option<String>,
+}
+
+impl Bot {
+    const fn new(found: Found, token: Option<String>) -> Self {
+        Self {
+            found,
+            token,
+            last: None,
+            error: None,
+        }
+    }
+}
+
+#[derive(Debug, Default)]
+struct State {
+    bots: BTreeMap<String, Bot>,
+    /// When the bots were last looked for, successfully or not.
+    looked: Option<Instant>,
+    discovery_error: Option<String>,
+}
+
+#[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum Status {
+    /// Its container does not run.
+    Stopped,
+    /// It has not been read yet.
+    Connecting,
+    /// It runs and did not answer the newest read.
+    Offline,
+    NeedsSetup,
+    NeedsSignIn,
+    Working,
+    Idle,
+}
+
+/// A bot as the page shows it.
+#[derive(Clone, Debug, Serialize)]
+pub struct BotView {
+    pub name: String,
+    pub status: Status,
+    pub error: Option<String>,
+    pub url: Option<String>,
+    pub image: Option<String>,
+    pub seen_at: Option<DateTime<Utc>>,
+    pub version: Option<String>,
+    pub revision: Option<String>,
+    pub repos: Vec<String>,
+    /// Signed-out agents that keep the bot from working.
+    pub sign_in: Vec<String>,
+    /// The tickets it works on now.
+    pub working: Vec<client::Ticket>,
+    pub queued: usize,
+    pub in_review: usize,
+    pub blocked: usize,
+}
+
+#[derive(Debug, Serialize)]
+pub struct FleetView {
+    pub ready: bool,
+    pub discovery_error: Option<String>,
+    pub attention: Vec<attention::Item>,
+    pub bots: Vec<BotView>,
+}
+
+#[derive(Debug)]
+pub struct Fleet {
+    settings: Settings,
+    http: reqwest::Client,
+    state: Mutex<State>,
+}
+
+impl Fleet {
+    pub fn new(settings: Settings) -> Result<Arc<Self>> {
+        let bots = settings.bots.iter().map(|b| {
+            let found = Found {
+                state: RUNNING.into(),
+                url: Some(b.url.clone()),
+                image: None,
+                local: false,
+            };
+            (b.name.clone(), Bot::new(found, b.token.clone()))
+        });
+        let state = State {
+            bots: bots.collect(),
+            ..State::default()
+        };
+        Ok(Arc::new(Self {
+            http: client::http()?,
+            state: Mutex::new(state),
+            settings,
+        }))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // No code panics while it holds the lock halfway through a change.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Read the bots again and again, until the task is dropped.
+    pub async fn watch(self: Arc<Self>) {
+        loop {
+            self.refresh().await;
+            tokio::time::sleep(self.settings.poll_interval()).await;
+        }
+    }
+
+    /// One round: look for bots when it is time, then read each of them.
+    pub async fn refresh(&self) {
+        let due = self.lock().looked.is_none_or(|t| t.elapsed() >= DISCOVERY);
+        if due {
+            self.discover().await;
+        }
+        let names: Vec<String> = self.lock().bots.keys().cloned().collect();
+        futures::future::join_all(names.iter().map(|name| self.read(name))).await;
+    }
+
+    async fn discover(&self) {
+        let command = &self.settings.amaru_bot;
+        let rows = if command.is_empty() {
+            Ok(Vec::new())
+        } else {
+            amaru_bot::list(command).await
+        };
+        let mut state = self.lock();
+        state.looked = Some(Instant::now());
+        match rows {
+            Ok(rows) => {
+                state.discovery_error = None;
+                merge(&mut state.bots, rows);
+            }
+            // The bots known so far stay: they may still answer.
+            Err(e) => state.discovery_error = Some(format!("{e:#}")),
+        }
+    }
+
+    async fn read(&self, name: &str) {
+        let Some(bot) = self.lock().bots.get(name).cloned() else {
+            return;
+        };
+        let Some(url) = bot
+            .found
+            .url
+            .as_deref()
+            .filter(|_| bot.found.state == RUNNING)
+        else {
+            return;
+        };
+        let (token, result) = self.ask(name, &bot, url).await;
+        let mut state = self.lock();
+        // It may have been stopped or moved to another port meanwhile.
+        let Some(now) = state.bots.get_mut(name).filter(|b| b.found == bot.found) else {
+            return;
+        };
+        now.token = token;
+        match result {
+            Ok(reading) => {
+                now.last = Some((Utc::now(), reading));
+                now.error = None;
+            }
+            Err(e) => now.error = Some(format!("{e:#}")),
+        }
+    }
+
+    /// Read a bot, asking `amaru-bot` for its token when the one at hand is
+    /// missing or refused. Returns the token to keep.
+    async fn ask(&self, name: &str, bot: &Bot, url: &str) -> (Option<String>, Result<Reading>) {
+        if bot.token.is_some() || !bot.found.local {
+            let result = client::read(&self.http, url, bot.token.as_deref()).await;
+            let refused = result.as_ref().is_err_and(anyhow::Error::is::<Refused>);
+            if !refused || !bot.found.local {
+                return (bot.token.clone(), result);
+            }
+        }
+        match amaru_bot::token(&self.settings.amaru_bot, name).await {
+            Ok(token) => {
+                let result = client::read(&self.http, url, Some(&token)).await;
+                (Some(token), result)
+            }
+            Err(e) => (None, Err(e)),
+        }
+    }
+
+    pub fn view(&self) -> FleetView {
+        let state = self.lock();
+        FleetView {
+            ready: state.looked.is_some(),
+            discovery_error: state.discovery_error.clone(),
+            attention: attention::list(state.bots.iter().filter_map(|(name, bot)| {
+                let (_, reading) = bot.last.as_ref()?;
+                (bot.found.state == RUNNING).then_some((
+                    name.as_str(),
+                    bot.found.url.as_deref()?,
+                    reading,
+                ))
+            })),
+            bots: state.bots.iter().map(|(n, b)| view(n, b)).collect(),
+        }
+    }
+}
+
+/// Take over what `amaru-bot` lists. A bot of the settings file wins over a
+/// container of the same name.
+fn merge(bots: &mut BTreeMap<String, Bot>, rows: Vec<amaru_bot::Row>) {
+    bots.retain(|name, bot| !bot.found.local || rows.iter().any(|r| &r.name == name));
+    for row in rows {
+        let found = Found {
+            state: row.state,
+            url: row.url,
+            image: row.image,
+            local: true,
+        };
+        match bots.get_mut(&row.name) {
+            Some(bot) if !bot.found.local || bot.found == found => {}
+            Some(bot) => {
+                // Started, stopped or replaced: an old error says nothing now.
+                bot.found = found;
+                bot.error = None;
+            }
+            None => {
+                bots.insert(row.name, Bot::new(found, None));
+            }
+        }
+    }
+}
+
+fn status(bot: &Bot) -> Status {
+    if bot.found.state != RUNNING {
+        return Status::Stopped;
+    }
+    if bot.error.is_some() {
+        return Status::Offline;
+    }
+    let Some((_, reading)) = &bot.last else {
+        return Status::Connecting;
+    };
+    if reading.info.setup_needed {
+        Status::NeedsSetup
+    } else if !sign_in(reading).is_empty() {
+        Status::NeedsSignIn
+    } else if reading.tickets.iter().any(|t| reading.works_on(t)) {
+        Status::Working
+    } else {
+        Status::Idle
+    }
+}
+
+/// The signed-out agents of all the bot's projects, each once.
+pub fn sign_in(reading: &Reading) -> Vec<String> {
+    let projects = reading.info.projects.iter();
+    let mut agents: Vec<String> = projects
+        .flat_map(|p| p.waiting_for_sign_in.iter().cloned())
+        .collect();
+    agents.sort();
+    agents.dedup();
+    agents
+}
+
+fn working(reading: &Reading) -> Vec<client::Ticket> {
+    let tickets = reading.tickets.iter();
+    tickets.filter(|t| reading.works_on(t)).cloned().collect()
+}
+
+fn count(reading: Option<&Reading>, state: &str) -> usize {
+    reading.map_or(0, |r| r.tickets.iter().filter(|t| t.state == state).count())
+}
+
+fn view(name: &str, bot: &Bot) -> BotView {
+    let reading = bot.last.as_ref().map(|(_, r)| r);
+    BotView {
+        name: name.to_owned(),
+        status: status(bot),
+        error: bot.error.clone(),
+        url: bot.found.url.clone(),
+        image: bot.found.image.clone(),
+        seen_at: bot.last.as_ref().map(|(at, _)| *at),
+        version: reading.map(|r| r.info.version.clone()),
+        revision: reading.and_then(|r| r.info.revision.clone()),
+        repos: reading.map_or_else(Vec::new, |r| {
+            r.info.projects.iter().map(|p| p.repo.clone()).collect()
+        }),
+        sign_in: reading.map_or_else(Vec::new, sign_in),
+        working: reading.map_or_else(Vec::new, working),
+        queued: count(reading, "QUEUED"),
+        in_review: count(reading, "AWAITING_REVIEW"),
+        blocked: count(reading, "BLOCKED"),
+    }
+}
