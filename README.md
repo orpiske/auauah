@@ -31,6 +31,13 @@ there the bots that `amaru-bot` did not start, such as one on another machine.
 Auauah has no login. It listens on this machine only unless you change
 `listen`; open it to a network only when you trust everyone on it.
 
+### Open it from another computer
+
+On the bots' machine, set `listen: 0.0.0.0:8700` in `auauah.yaml`. The links
+to the bots then use the address you opened the page with. The bots must accept
+connections from the network too: set `bind = 0.0.0.0` in
+`~/.config/amaru-bot/config`, then run `amaru-bot restart <bot>` for each one.
+
 ## Development
 
 `make check` and `make web-check` run what CI runs. For the page with live
