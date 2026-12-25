@@ -1,4 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
+import { reachableFleet } from './links'
 
 export type Status =
   'stopped' | 'connecting' | 'offline' | 'needs_setup' | 'needs_sign_in' | 'working' | 'idle'
@@ -53,7 +54,7 @@ export const fleetQuery = queryOptions({
   queryFn: async ({ signal }): Promise<Fleet> => {
     const response = await fetch('/api/fleet', { signal })
     if (!response.ok) throw new Error(`Auauah answered ${response.status}`)
-    return response.json()
+    return reachableFleet(await response.json(), window.location.hostname)
   },
   refetchInterval: 5_000,
   retry: false,
