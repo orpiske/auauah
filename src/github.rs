@@ -1,0 +1,472 @@
+//! What waits for the person on GitHub, read as that person: unread
+//! notifications, their open pull requests and the reviews asked of them.
+
+use crate::settings::GitHubSettings;
+use anyhow::{Context, Result, anyhow, bail};
+use chrono::{DateTime, Utc};
+use reqwest::{StatusCode, header::HeaderMap};
+use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use std::{
+    collections::BTreeMap,
+    process::Stdio,
+    sync::{Mutex, MutexGuard, PoisonError},
+    time::Duration,
+};
+
+const TIMEOUT: Duration = Duration::from_secs(20);
+/// GitHub asks not to read notifications more often, and may ask for longer.
+const INTERVAL: Duration = Duration::from_mins(1);
+/// Notifications on one page, the most GitHub gives.
+const PER_PAGE: usize = 50;
+/// Pages of notifications read at most.
+const PAGES: usize = 4;
+/// Pull requests of one search, the most GitHub gives at once.
+const FOUND: usize = 100;
+
+/// The bot that has a ticket for each issue or pull request, by `key`.
+pub type Taken = BTreeMap<String, String>;
+
+/// An issue, a pull request or another page of GitHub.
+#[derive(Clone, Debug, Default, Serialize, PartialEq, Eq)]
+pub struct Thread {
+    /// `owner/name#42`, or the repository alone.
+    pub reference: String,
+    pub title: String,
+    pub url: String,
+    pub author: Option<String>,
+    pub draft: bool,
+    /// Why GitHub sent the notification, such as `mention`.
+    pub reason: Option<String>,
+    pub updated_at: Option<DateTime<Utc>>,
+    /// The bot that has a ticket for it.
+    pub bot: Option<String>,
+}
+
+/// GitHub as the page shows it.
+#[derive(Debug, Default, Serialize)]
+pub struct GitHubView {
+    pub ready: bool,
+    /// Whose GitHub this is.
+    pub login: Option<String>,
+    pub errors: Vec<String>,
+    /// Reviews asked of the person that no bot has a ticket for.
+    pub reviews: Vec<Thread>,
+    /// Reviews left out because a bot has a ticket for them.
+    pub reviews_with_bots: usize,
+    /// The person's own open pull requests.
+    pub pulls: Vec<Thread>,
+    /// Mentions and replies.
+    pub messages: Vec<Thread>,
+    /// The other unread notifications.
+    pub notifications: Vec<Thread>,
+}
+
+#[derive(Debug, Default)]
+struct State {
+    ready: bool,
+    login: Option<String>,
+    errors: Vec<String>,
+    reviews: Vec<Thread>,
+    pulls: Vec<Thread>,
+    notifications: Vec<Thread>,
+}
+
+#[derive(Debug)]
+pub struct GitHub {
+    settings: GitHubSettings,
+    http: reqwest::Client,
+    state: Mutex<State>,
+}
+
+#[derive(Deserialize)]
+struct User {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct Search {
+    items: Vec<Found>,
+}
+
+#[derive(Deserialize)]
+struct Found {
+    title: String,
+    html_url: String,
+    user: Option<User>,
+    #[serde(default)]
+    draft: bool,
+    updated_at: Option<DateTime<Utc>>,
+}
+
+#[derive(Deserialize)]
+struct Notification {
+    reason: String,
+    updated_at: Option<DateTime<Utc>>,
+    subject: Subject,
+    repository: Repository,
+}
+
+#[derive(Deserialize)]
+struct Subject {
+    title: String,
+    /// Its address in the API; discussions and workflow runs have none.
+    url: Option<String>,
+    latest_comment_url: Option<String>,
+    #[serde(rename = "type")]
+    kind: String,
+}
+
+#[derive(Deserialize)]
+struct Repository {
+    full_name: String,
+    html_url: String,
+}
+
+/// What GitHub says went wrong.
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct Problem {
+    message: String,
+}
+
+impl GitHub {
+    pub fn new(settings: GitHubSettings) -> Result<Self> {
+        let http = reqwest::Client::builder()
+            .timeout(TIMEOUT)
+            .user_agent("auauah");
+        Ok(Self {
+            settings,
+            http: http.build().context("cannot set up the HTTP client")?,
+            state: Mutex::default(),
+        })
+    }
+
+    fn lock(&self) -> MutexGuard<'_, State> {
+        // No code panics while it holds the lock halfway through a change.
+        self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Read GitHub again and again, until the task is dropped.
+    pub async fn watch(&self) {
+        loop {
+            let wait = self.refresh().await;
+            tokio::time::sleep(wait).await;
+        }
+    }
+
+    /// Read everything once. A part that fails keeps what it said last.
+    /// Returns how long to wait before the next time.
+    pub async fn refresh(&self) -> Duration {
+        let token = match self.token().await {
+            Ok(token) => token,
+            Err(e) => {
+                let mut state = self.lock();
+                state.ready = true;
+                state.errors = vec![format!("{e:#}")];
+                return INTERVAL;
+            }
+        };
+        let (user, reviews, pulls, notifications) = tokio::join!(
+            self.get::<User>(&token, "/user", &[]),
+            self.search(&token, "review-requested:@me"),
+            self.search(&token, "author:@me"),
+            self.notifications(&token),
+        );
+        let mut state = self.lock();
+        state.ready = true;
+        state.errors.clear();
+        if let Some((user, _)) = state.keep("your account", user) {
+            state.login = Some(user.login);
+        }
+        state.pulls(reviews, pulls);
+        state.notifications(notifications).max(INTERVAL)
+    }
+
+    /// The token of the settings, else the one `gh` is signed in with. It is
+    /// asked for each time, so a new sign-in counts at once.
+    async fn token(&self) -> Result<String> {
+        if let Some(token) = &self.settings.token {
+            return Ok(token.clone());
+        }
+        let child = tokio::process::Command::new("gh")
+            .args(["auth", "token"])
+            .stdin(Stdio::null())
+            .kill_on_drop(true)
+            .output();
+        let output = tokio::time::timeout(TIMEOUT, child).await;
+        let token = match output {
+            Ok(Ok(output)) if output.status.success() => {
+                String::from_utf8_lossy(&output.stdout).trim().to_owned()
+            }
+            _ => String::new(),
+        };
+        if token.is_empty() {
+            bail!(
+                "No GitHub token. Sign in with `gh auth login` on Auauah's machine, \
+                 or set github.token in auauah.yaml."
+            );
+        }
+        Ok(token)
+    }
+
+    /// The open pull requests that `filter` finds, the last updated first.
+    async fn search(&self, token: &str, filter: &str) -> Result<Vec<Thread>> {
+        let query = [
+            ("q", format!("is:open is:pr archived:false {filter}")),
+            ("sort", "updated".to_owned()),
+            ("per_page", FOUND.to_string()),
+        ];
+        let (search, _) = self.get::<Search>(token, "/search/issues", &query).await?;
+        Ok(search.items.into_iter().map(Thread::from).collect())
+    }
+
+    /// The unread notifications, the newest first, and how long GitHub asks
+    /// to wait before the next read.
+    async fn notifications(&self, token: &str) -> Result<(Vec<Thread>, Duration)> {
+        let mut all = Vec::new();
+        let mut wait = Duration::ZERO;
+        for page in 1..=PAGES {
+            let query = [
+                ("per_page", PER_PAGE.to_string()),
+                ("page", page.to_string()),
+            ];
+            let (found, headers) = self
+                .get::<Vec<Notification>>(token, "/notifications", &query)
+                .await?;
+            wait = wait.max(poll_interval(&headers));
+            let last = found.len() < PER_PAGE;
+            all.extend(found.into_iter().map(Thread::from));
+            if last {
+                break;
+            }
+        }
+        Ok((all, wait))
+    }
+
+    async fn get<T: DeserializeOwned>(
+        &self,
+        token: &str,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<(T, HeaderMap)> {
+        let api = self.settings.api.trim_end_matches('/');
+        let request = self.http.get(format!("{api}{path}")).query(query);
+        let request = request
+            .bearer_auth(token)
+            .header("accept", "application/vnd.github+json");
+        let response = request.send().await.map_err(|e| {
+            if e.is_timeout() {
+                anyhow!("GitHub did not answer in time")
+            } else {
+                anyhow!("GitHub cannot be reached")
+            }
+        })?;
+        let status = response.status();
+        if !status.is_success() {
+            let problem: Problem = response.json().await.unwrap_or_default();
+            bail!(
+                "GitHub answered {status}: {}{}",
+                problem.message.trim_end_matches('.'),
+                hint(status, path)
+            );
+        }
+        let headers = response.headers().clone();
+        let answer = response.json().await.map_err(reqwest::Error::without_url);
+        Ok((answer.context("cannot read GitHub's answer")?, headers))
+    }
+
+    /// What to show, given the bots' tickets.
+    pub fn view(&self, taken: &Taken) -> GitHubView {
+        let state = self.lock();
+        let mark = |thread: &Thread| Thread {
+            bot: key(&thread.url).and_then(|k| taken.get(&k).cloned()),
+            ..thread.clone()
+        };
+        let (with_bots, reviews): (Vec<_>, Vec<_>) = state
+            .reviews
+            .iter()
+            .map(mark)
+            .partition(|t| t.bot.is_some());
+        // A review asked of the person is in its own list already.
+        let listed = |t: &Thread| {
+            let same = |r: &Thread| key(&r.url).is_some() && key(&r.url) == key(&t.url);
+            t.reason.as_deref() == Some("review_requested") && state.reviews.iter().any(same)
+        };
+        let unread = state.notifications.iter().filter(|t| !listed(t));
+        let (messages, notifications) = unread.map(mark).partition(is_message);
+        GitHubView {
+            ready: state.ready,
+            login: state.login.clone(),
+            errors: state.errors.clone(),
+            reviews_with_bots: with_bots.len(),
+            reviews,
+            pulls: state.pulls.iter().map(mark).collect(),
+            messages,
+            notifications,
+        }
+    }
+}
+
+impl State {
+    fn pulls(&mut self, reviews: Result<Vec<Thread>>, own: Result<Vec<Thread>>) {
+        if let Some(found) = self.keep("the reviews asked of you", reviews) {
+            self.reviews = found;
+        }
+        if let Some(found) = self.keep("your pull requests", own) {
+            self.pulls = found;
+        }
+    }
+
+    /// Returns how long GitHub asks to wait.
+    fn notifications(&mut self, read: Result<(Vec<Thread>, Duration)>) -> Duration {
+        let Some((found, wait)) = self.keep("your notifications", read) else {
+            return Duration::ZERO;
+        };
+        self.notifications = found;
+        wait
+    }
+
+    /// The result, or `None` after noting why `what` could not be read.
+    fn keep<T>(&mut self, what: &str, result: Result<T>) -> Option<T> {
+        result
+            .map_err(|e| self.errors.push(format!("Cannot read {what}. {e:#}")))
+            .ok()
+    }
+}
+
+/// GitHub refuses notifications to every token but a classic one.
+fn hint(status: StatusCode, path: &str) -> &'static str {
+    let refused = matches!(status, StatusCode::FORBIDDEN | StatusCode::NOT_FOUND);
+    if refused && path == "/notifications" {
+        ". Notifications need a classic token with the `notifications` or `repo` scope."
+    } else {
+        ""
+    }
+}
+
+fn poll_interval(headers: &HeaderMap) -> Duration {
+    let seconds = headers.get("x-poll-interval").and_then(|v| v.to_str().ok());
+    Duration::from_secs(seconds.and_then(|s| s.parse().ok()).unwrap_or(0))
+}
+
+/// Whether someone wrote to the person or answered them.
+fn is_message(thread: &Thread) -> bool {
+    let reason = thread.reason.as_deref();
+    matches!(reason, Some("mention" | "team_mention" | "comment"))
+}
+
+/// `owner/name#42` in lower case for the page of an issue or a pull request.
+/// Both kinds share their numbers, so one key does for both.
+pub fn key(url: &str) -> Option<String> {
+    let (_, rest) = url.split_once("://")?;
+    let mut parts = rest.split(['/', '#', '?']).skip(1);
+    let (owner, name, kind) = (parts.next()?, parts.next()?, parts.next()?);
+    let number: u64 = parts.next()?.parse().ok()?;
+    matches!(kind, "pull" | "issues")
+        .then(|| format!("{owner}/{name}#{number}").to_ascii_lowercase())
+}
+
+/// `owner/name#42` for the page of an issue or a pull request.
+fn reference(url: &str) -> Option<String> {
+    key(url)?;
+    let (_, rest) = url.split_once("://")?;
+    let parts: Vec<&str> = rest.split('/').collect();
+    let [_, owner, name, _, number, ..] = parts.as_slice() else {
+        return None;
+    };
+    Some(format!("{owner}/{name}#{number}"))
+}
+
+impl From<Found> for Thread {
+    fn from(found: Found) -> Self {
+        Self {
+            reference: reference(&found.html_url).unwrap_or_default(),
+            title: found.title,
+            url: found.html_url,
+            author: found.user.map(|u| u.login),
+            draft: found.draft,
+            updated_at: found.updated_at,
+            ..Self::default()
+        }
+    }
+}
+
+impl From<Notification> for Thread {
+    fn from(n: Notification) -> Self {
+        let page = page(&n.subject, &n.repository.html_url);
+        let comment = comment(&n.subject);
+        Self {
+            reference: reference(&page).unwrap_or(n.repository.full_name),
+            title: n.subject.title,
+            url: page + &comment,
+            reason: Some(n.reason),
+            updated_at: n.updated_at,
+            ..Self::default()
+        }
+    }
+}
+
+/// The page of what a notification is about. The API gives its own address
+/// only, and none for some kinds: those open the list they are in.
+fn page(subject: &Subject, repository: &str) -> String {
+    let id = subject.url.as_deref().and_then(|u| u.rsplit('/').next());
+    let path = match (subject.kind.as_str(), id) {
+        ("PullRequest", Some(id)) => format!("pull/{id}"),
+        ("Issue", Some(id)) => format!("issues/{id}"),
+        ("Commit", Some(id)) => format!("commit/{id}"),
+        ("Release", _) => "releases".into(),
+        ("Discussion", _) => "discussions".into(),
+        ("CheckSuite" | "WorkflowRun", _) => "actions".into(),
+        _ => return repository.to_owned(),
+    };
+    format!("{repository}/{path}")
+}
+
+/// The place of the newest comment on the page, if there is one.
+fn comment(subject: &Subject) -> String {
+    let url = subject.latest_comment_url.as_deref().unwrap_or_default();
+    url.split_once("/issues/comments/")
+        .map_or_else(String::new, |(_, id)| format!("#issuecomment-{id}"))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn subject(kind: &str, url: Option<&str>, comment: Option<&str>) -> Subject {
+        Subject {
+            title: "T".into(),
+            url: url.map(Into::into),
+            latest_comment_url: comment.map(Into::into),
+            kind: kind.into(),
+        }
+    }
+
+    #[test]
+    fn issues_and_pull_requests_have_one_key() {
+        let expected = Some("o/a#7".to_owned());
+        assert_eq!(key("https://github.com/O/a/pull/7"), expected);
+        assert_eq!(
+            key("https://github.com/o/a/issues/7#issuecomment-1"),
+            expected
+        );
+        assert_eq!(key("https://jira.example.com/browse/A-7"), None);
+        assert_eq!(key("https://github.com/o/a/releases"), None);
+    }
+
+    #[test]
+    fn a_notification_opens_the_page_it_is_about() {
+        let repo = "https://github.com/o/a";
+        let pull = subject(
+            "PullRequest",
+            Some("https://api.github.com/repos/o/a/pulls/7"),
+            Some("https://api.github.com/repos/o/a/issues/comments/9"),
+        );
+        assert_eq!(page(&pull, repo), "https://github.com/o/a/pull/7");
+        assert_eq!(comment(&pull), "#issuecomment-9");
+        let run = subject("CheckSuite", None, None);
+        assert_eq!(page(&run, repo), "https://github.com/o/a/actions");
+        assert_eq!(comment(&run), "");
+        assert_eq!(page(&subject("New", None, None), repo), repo);
+    }
+}

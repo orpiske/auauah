@@ -140,6 +140,7 @@ mod tests {
             info: serde_json::from_value(info).unwrap(),
             tickets: serde_json::from_value(tickets).unwrap(),
             requests: serde_json::from_value(requests).unwrap(),
+            reviews: Vec::new(),
         }
     }
 

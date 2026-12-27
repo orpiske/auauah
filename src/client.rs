@@ -93,6 +93,8 @@ pub struct Reading {
     /// The unfinished tickets, the newest first.
     pub tickets: Vec<Ticket>,
     pub requests: Vec<Request>,
+    /// The pull requests of other people that it reviews or has reviewed.
+    pub reviews: Vec<Ticket>,
 }
 
 pub fn http() -> Result<reqwest::Client> {
@@ -109,28 +111,37 @@ pub async fn read(http: &reqwest::Client, url: &str, token: Option<&str>) -> Res
         .filter(|s| !s.terminal)
         .map(|s| s.name.as_str())
         .collect();
-    let states = states.join(",");
-    let (tickets, requests) = tokio::try_join!(
-        tickets(http, url, &states, token),
+    let unfinished = format!("state={}", states.join(","));
+    let (tickets, reviews, requests) = tokio::try_join!(
+        tickets(http, url, &unfinished, token),
+        async { Ok(reviews(http, url, token).await) },
         get::<Vec<Request>>(http, url, "/api/interventions?open=true", token),
     )?;
     Ok(Reading {
         info,
         tickets,
         requests,
+        reviews,
     })
 }
 
-/// Every ticket in one of `states`, page by page.
+/// Every review, finished ones too. A bot from before reviews refuses the
+/// question, and has none.
+async fn reviews(http: &reqwest::Client, url: &str, token: Option<&str>) -> Vec<Ticket> {
+    let found = tickets(http, url, "goal=review", token).await;
+    found.unwrap_or_default()
+}
+
+/// Every ticket that `filter` finds, page by page.
 async fn tickets(
     http: &reqwest::Client,
     url: &str,
-    states: &str,
+    filter: &str,
     token: Option<&str>,
 ) -> Result<Vec<Ticket>> {
     let mut all = Vec::new();
     for page in 1..=PAGES {
-        let path = format!("/api/tickets?page={page}&per_page={PER_PAGE}&state={states}");
+        let path = format!("/api/tickets?page={page}&per_page={PER_PAGE}&{filter}");
         let found: Page = get(http, url, &path, token).await?;
         let last = found.tickets.len() < PER_PAGE;
         all.extend(found.tickets);
