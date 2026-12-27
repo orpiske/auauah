@@ -41,12 +41,38 @@ export interface Item {
   since: string | null
 }
 
+/** An issue, a pull request or another page of GitHub. */
+export interface Thread {
+  reference: string
+  title: string
+  url: string
+  author: string | null
+  draft: boolean
+  reason: string | null
+  updated_at: string | null
+  /** The bot that has a ticket for it. */
+  bot: string | null
+}
+
+export interface GitHub {
+  ready: boolean
+  login: string | null
+  errors: string[]
+  reviews: Thread[]
+  reviews_with_bots: number
+  pulls: Thread[]
+  messages: Thread[]
+  notifications: Thread[]
+}
+
 export interface Fleet {
   /** Whether Auauah has looked for bots at least once. */
   ready: boolean
   discovery_error: string | null
   attention: Item[]
   bots: Bot[]
+  /** Null when the settings turn it off. */
+  github: GitHub | null
 }
 
 export const fleetQuery = queryOptions({

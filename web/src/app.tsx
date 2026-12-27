@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query'
 import type { ReactNode } from 'react'
 import { FleetTable } from '@/components/fleet-table'
+import { GitHubCard } from '@/components/github-card'
 import { NeedsYou } from '@/components/needs-you'
 import { Skeleton } from '@/components/ui/skeleton'
 import { fleetQuery } from '@/lib/fleet'
@@ -15,6 +16,7 @@ export function App() {
       {fleet && (fleet.ready || fleet.bots.length > 0) ? (
         <>
           <NeedsYou items={fleet.attention} />
+          {fleet.github && <GitHubCard github={fleet.github} />}
           <FleetTable bots={fleet.bots} />
         </>
       ) : (

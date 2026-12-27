@@ -16,6 +16,24 @@ export function stateLabel(state: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1)
 }
 
+/** Why GitHub sent a notification, in words. */
+export function reasonLabel(reason: string | null): string {
+  if (!reason) return ''
+  return REASONS[reason] ?? stateLabel(reason)
+}
+
+const REASONS: Record<string, string> = {
+  assign: 'Assigned to you',
+  author: 'You opened it',
+  ci_activity: 'Workflow run',
+  comment: 'You commented on it',
+  manual: 'You subscribed to it',
+  mention: 'You were mentioned',
+  state_change: 'You changed its state',
+  subscribed: 'You watch the repository',
+  team_mention: 'Your team was mentioned',
+}
+
 /** What the item asks for, in one line. */
 export function heading(item: Item): string {
   switch (item.kind) {

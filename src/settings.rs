@@ -17,6 +17,29 @@ pub struct Settings {
     pub poll_seconds: u64,
     /// Bots that `amaru-bot` did not start.
     pub bots: Vec<ListedBot>,
+    pub github: GitHubSettings,
+}
+
+/// The person's own GitHub.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct GitHubSettings {
+    /// Whether the page shows it.
+    pub enabled: bool,
+    /// The person's token; without it, the one `gh` is signed in with.
+    pub token: Option<String>,
+    /// Where the API is.
+    pub api: String,
+}
+
+impl Default for GitHubSettings {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            token: None,
+            api: "https://api.github.com".into(),
+        }
+    }
 }
 
 /// A bot named in the settings file.
@@ -38,6 +61,7 @@ impl Default for Settings {
             amaru_bot: "amaru-bot".into(),
             poll_seconds: 10,
             bots: Vec::new(),
+            github: GitHubSettings::default(),
         }
     }
 }

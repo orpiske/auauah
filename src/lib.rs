@@ -6,5 +6,6 @@ mod amaru_bot;
 mod attention;
 mod client;
 pub mod fleet;
+mod github;
 pub mod settings;
 pub mod web;

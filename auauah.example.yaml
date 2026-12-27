@@ -17,3 +17,13 @@
 #   - name: wanaku
 #     url: http://192.168.1.20:8765
 #     token: the token its page asks for
+
+# Your notifications, your open pull requests and the reviews asked of you.
+# github:
+#   enabled: true
+#   # Your token, not a bot's. Without it, Auauah uses the account that gh is
+#   # signed in with on this machine. Notifications need a classic token with
+#   # the notifications or repo scope.
+#   token: ghp_...
+#   # For GitHub Enterprise: https://github.example.com/api/v3
+#   api: https://api.github.com

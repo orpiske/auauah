@@ -22,6 +22,18 @@ Auauah runs on the machine itself, not in a container. It finds the bots
 through `amaru-bot`, which also gives it each bot's token, so there is
 nothing to set up.
 
+## Your GitHub
+
+The page also shows the reviews asked of you, mentions and replies, your open
+pull requests and your other unread notifications. It leaves out the reviews
+that one of your bots has a ticket for. It reads GitHub once a minute and
+changes nothing there.
+
+It uses the account that `gh` is signed in with on Auauah's machine, and shows
+its name: it must be you, not a bot. If it is a bot's, set `github.token` in
+`auauah.yaml`. GitHub gives notifications only to a classic token with the
+`notifications` or `repo` scope.
+
 ## Settings
 
 All optional, in `auauah.yaml` in the current folder or in
@@ -45,6 +57,7 @@ reload, start `auauah`, then `npm run dev` in `web/`.
 
 - `src/amaru_bot.rs` runs `amaru-bot`; `src/client.rs` reads one bot's API.
 - `src/fleet.rs` keeps the last answer of every bot in memory.
+- `src/github.rs` reads your GitHub.
 - `src/attention.rs` decides what waits for you.
 - `web/` is the page. Its tokens and basic components are copied from
   Amaru Light's `web/`.

@@ -3,16 +3,27 @@
 
 use auauah::{
     fleet::{Fleet, Status},
-    settings::{ListedBot, Settings},
+    settings::{GitHubSettings, ListedBot, Settings},
 };
 use axum::{
     Json, Router,
-    extract::State,
+    extract::{Query, State},
     http::{HeaderMap, StatusCode},
     routing::get,
 };
 use serde_json::{Value, json};
-use std::{os::unix::fs::PermissionsExt, path::Path, sync::Arc};
+use std::{collections::HashMap, os::unix::fs::PermissionsExt, path::Path, sync::Arc};
+
+/// The default settings, without the GitHub of whoever runs the tests.
+fn offline() -> Settings {
+    Settings {
+        github: GitHubSettings {
+            enabled: false,
+            ..GitHubSettings::default()
+        },
+        ..Settings::default()
+    }
+}
 
 /// What the bot says of itself, and its one ticket.
 fn answers(state: &str) -> (Value, Value) {
@@ -27,7 +38,11 @@ fn answers(state: &str) -> (Value, Value) {
     });
     let tickets = json!({
         "total": 1,
-        "tickets": [{ "id": 7, "reference": "o/a#7", "title": "T", "state": state }],
+        "tickets": [{
+            "id": 7, "reference": "o/a#7", "title": "T", "state": state,
+            "issue_url": "https://github.com/o/a/issues/7",
+            "pr_url": "https://github.com/o/a/pull/8",
+        }],
     });
     (info, tickets)
 }
@@ -75,7 +90,7 @@ fn amaru_bot(dir: &Path, rows: &Value) -> Settings {
     std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     Settings {
         amaru_bot: path.to_str().unwrap().into(),
-        ..Settings::default()
+        ..offline()
     }
 }
 
@@ -111,7 +126,7 @@ async fn a_bot_that_goes_away_keeps_what_it_said_last() {
     let settings = Settings {
         amaru_bot: String::new(),
         bots: vec![listed("a", &url, "t")],
-        ..Settings::default()
+        ..offline()
     };
     let fleet = Fleet::new(settings).unwrap();
     assert_eq!(statuses(&fleet), [("a".to_owned(), Status::Connecting)]);
@@ -134,7 +149,7 @@ async fn one_wrong_token_does_not_hide_the_other_bots() {
     let settings = Settings {
         amaru_bot: "/nonexistent/amaru-bot".into(),
         bots: vec![listed("bad", &bad, "t"), listed("good", &good, "t")],
-        ..Settings::default()
+        ..offline()
     };
     let fleet = Fleet::new(settings).unwrap();
     fleet.refresh().await;
@@ -154,4 +169,104 @@ async fn one_wrong_token_does_not_hide_the_other_bots() {
             .contains("refused the token")
     );
     assert!(view.discovery_error.unwrap().contains("cannot run"));
+}
+
+/// The pull requests that a search of GitHub finds.
+fn found(query: &str) -> Value {
+    let pull = |number: u64, author: &str| {
+        json!({
+            "title": format!("P{number}"), "user": { "login": author },
+            "html_url": format!("https://github.com/O/a/pull/{number}"),
+            "updated_at": "2026-12-27T07:00:00Z",
+        })
+    };
+    if query.contains("review-requested:@me") {
+        json!({ "items": [pull(8, "bot"), pull(9, "ann")] })
+    } else {
+        json!({ "items": [pull(8, "me")] })
+    }
+}
+
+fn unread() -> Value {
+    let note = |reason: &str, kind: &str, number: u64| {
+        json!({
+            "reason": reason, "updated_at": "2026-12-27T07:00:00Z",
+            "subject": {
+                "title": "N", "type": kind, "latest_comment_url": null,
+                "url": format!("https://api.github.com/repos/O/a/x/{number}"),
+            },
+            "repository": { "full_name": "O/a", "html_url": "https://github.com/O/a" },
+        })
+    };
+    json!([
+        note("mention", "Issue", 1),
+        note("review_requested", "PullRequest", 9),
+        note("subscribed", "Issue", 2),
+    ])
+}
+
+/// A GitHub that knows one person; it refuses notifications when `refuse`.
+async fn github(refuse: bool) -> GitHubSettings {
+    let search = async |Query(query): Query<HashMap<String, String>>| Json(found(&query["q"]));
+    let answer = if refuse {
+        (StatusCode::FORBIDDEN, Json(json!({ "message": "no" })))
+    } else {
+        (StatusCode::OK, Json(unread()))
+    };
+    let app = Router::new()
+        .route("/user", get(async || Json(json!({ "login": "me" }))))
+        .route("/search/issues", get(search))
+        .route("/notifications", get(async move || answer));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    GitHubSettings {
+        token: Some("t".into()),
+        api,
+        ..GitHubSettings::default()
+    }
+}
+
+#[tokio::test]
+async fn github_leaves_out_the_reviews_a_bot_has() {
+    let (url, _server) = bot("t", "BLOCKED").await;
+    let settings = Settings {
+        amaru_bot: String::new(),
+        bots: vec![listed("a", &url, "t")],
+        github: github(false).await,
+        ..Settings::default()
+    };
+    let fleet = Fleet::new(settings).unwrap();
+    fleet.refresh().await;
+    fleet.refresh_github().await;
+    let view = serde_json::to_value(fleet.view().github).unwrap();
+    let urls = |list: &str| -> Vec<String> {
+        let threads = view[list].as_array().unwrap().iter();
+        threads.map(|t| t["url"].as_str().unwrap().into()).collect()
+    };
+    assert_eq!(
+        (&view["login"], &view["errors"]),
+        (&json!("me"), &json!([]))
+    );
+    assert_eq!(urls("reviews"), ["https://github.com/O/a/pull/9"]);
+    assert_eq!(view["reviews_with_bots"], 1);
+    assert_eq!(view["pulls"][0]["bot"], "a");
+    assert_eq!(urls("messages"), ["https://github.com/O/a/issues/1"]);
+    // The request to review 9 is in the reviews already.
+    assert_eq!(urls("notifications"), ["https://github.com/O/a/issues/2"]);
+}
+
+#[tokio::test]
+async fn a_token_without_notifications_still_shows_the_pull_requests() {
+    let settings = Settings {
+        amaru_bot: String::new(),
+        github: github(true).await,
+        ..Settings::default()
+    };
+    let fleet = Fleet::new(settings).unwrap();
+    fleet.refresh_github().await;
+    let view = serde_json::to_value(fleet.view().github).unwrap();
+    assert_eq!(view["reviews"].as_array().unwrap().len(), 2);
+    let error = view["errors"][0].as_str().unwrap();
+    assert!(error.contains("classic token"), "{error}");
 }

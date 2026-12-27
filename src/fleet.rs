@@ -3,6 +3,7 @@
 use crate::{
     amaru_bot, attention,
     client::{self, Reading, Refused},
+    github::{self, GitHub, GitHubView, Taken},
     settings::Settings,
 };
 use anyhow::Result;
@@ -100,6 +101,8 @@ pub struct FleetView {
     pub discovery_error: Option<String>,
     pub attention: Vec<attention::Item>,
     pub bots: Vec<BotView>,
+    /// `None` when the settings turn it off.
+    pub github: Option<GitHubView>,
 }
 
 #[derive(Debug)]
@@ -107,6 +110,7 @@ pub struct Fleet {
     settings: Settings,
     http: reqwest::Client,
     state: Mutex<State>,
+    github: Option<GitHub>,
 }
 
 impl Fleet {
@@ -124,7 +128,10 @@ impl Fleet {
             bots: bots.collect(),
             ..State::default()
         };
+        let github = settings.github.clone();
+        let github = github.enabled.then(|| GitHub::new(github)).transpose()?;
         Ok(Arc::new(Self {
+            github,
             http: client::http()?,
             state: Mutex::new(state),
             settings,
@@ -136,11 +143,26 @@ impl Fleet {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Read the bots again and again, until the task is dropped.
+    /// Read the bots and GitHub again and again, until the task is dropped.
     pub async fn watch(self: Arc<Self>) {
-        loop {
-            self.refresh().await;
-            tokio::time::sleep(self.settings.poll_interval()).await;
+        let bots = async {
+            loop {
+                self.refresh().await;
+                tokio::time::sleep(self.settings.poll_interval()).await;
+            }
+        };
+        let github = async {
+            if let Some(github) = &self.github {
+                github.watch().await;
+            }
+        };
+        tokio::join!(bots, github);
+    }
+
+    /// One read of GitHub.
+    pub async fn refresh_github(&self) {
+        if let Some(github) = &self.github {
+            github.refresh().await;
         }
     }
 
@@ -234,8 +256,25 @@ impl Fleet {
                 ))
             })),
             bots: state.bots.iter().map(|(n, b)| view(n, b)).collect(),
+            github: self.github.as_ref().map(|g| g.view(&taken(&state.bots))),
         }
     }
+}
+
+/// The issues and pull requests the bots have tickets for, those of a bot
+/// that is stopped too.
+fn taken(bots: &BTreeMap<String, Bot>) -> Taken {
+    let mut taken = Taken::new();
+    for (name, bot) in bots {
+        let readings = bot.last.iter().map(|(_, reading)| reading);
+        let tickets = readings.flat_map(|r| r.tickets.iter().chain(&r.reviews));
+        for ticket in tickets {
+            let pages = [Some(&ticket.issue_url), ticket.pr_url.as_ref()];
+            let keys = pages.into_iter().flatten().filter_map(|u| github::key(u));
+            taken.extend(keys.map(|key| (key, name.clone())));
+        }
+    }
+    taken
 }
 
 /// Take over what `amaru-bot` lists. A bot of the settings file wins over a
