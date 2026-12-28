@@ -8,7 +8,7 @@ import {
   Stamp,
   type LucideIcon,
 } from 'lucide-react'
-import { Card, CardHeader, CardTitle } from '@/components/ui/card'
+import { ListCard } from '@/components/list-card'
 import type { Item, Kind } from '@/lib/fleet'
 import { heading, relative } from '@/lib/format'
 
@@ -22,24 +22,17 @@ const ICONS: Record<Kind, LucideIcon> = {
   review: Eye,
 }
 
-export function NeedsYou({ items }: { items: Item[] }) {
+export function NeedsYou({ items, onClose }: { items: Item[]; onClose: () => void }) {
   return (
-    <Card>
-      <CardHeader className="pb-4">
-        <CardTitle>Needs you{items.length > 0 && ` (${items.length})`}</CardTitle>
-      </CardHeader>
-      {items.length === 0 ? (
-        <p className="border-t border-border p-5 text-body-sm text-muted-foreground">
-          Nothing waits for you.
-        </p>
-      ) : (
-        <ul className="divide-y divide-border border-t border-border">
-          {items.map((item) => (
-            <Row key={`${item.bot} ${item.kind} ${item.reference} ${item.since}`} item={item} />
-          ))}
-        </ul>
-      )}
-    </Card>
+    <ListCard
+      title="Needs you"
+      empty={items.length === 0 ? 'Nothing waits for you.' : null}
+      onClose={onClose}
+    >
+      {items.map((item) => (
+        <Row key={`${item.bot} ${item.kind} ${item.reference} ${item.since}`} item={item} />
+      ))}
+    </ListCard>
   )
 }
 

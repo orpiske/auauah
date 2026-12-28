@@ -54,15 +54,18 @@ export interface Thread {
   bot: string | null
 }
 
+/** A list is null until Auauah read it once. */
 export interface GitHub {
   ready: boolean
   login: string | null
   errors: string[]
-  reviews: Thread[]
+  reviews: Thread[] | null
   reviews_with_bots: number
-  pulls: Thread[]
-  messages: Thread[]
-  notifications: Thread[]
+  pulls: Thread[] | null
+  messages: Thread[] | null
+  notifications: Thread[] | null
+  /** There are older unread ones that were not read. */
+  more_notifications: boolean
 }
 
 export interface Fleet {

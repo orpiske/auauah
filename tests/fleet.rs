@@ -267,6 +267,8 @@ async fn a_token_without_notifications_still_shows_the_pull_requests() {
     fleet.refresh_github().await;
     let view = serde_json::to_value(fleet.view().github).unwrap();
     assert_eq!(view["reviews"].as_array().unwrap().len(), 2);
+    // Unknown, not none.
+    assert_eq!(view["notifications"], Value::Null);
     let error = view["errors"][0].as_str().unwrap();
     assert!(error.contains("classic token"), "{error}");
 }

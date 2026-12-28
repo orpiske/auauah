@@ -9,6 +9,9 @@ The page only shows things for now: a click opens the bot, or the pull
 request, where you act. The bots keep all their own state, and work the same
 when Auauah is not running.
 
+The top of the page is a row of cards with numbers. A click on one opens its
+list below.
+
 ## Run it
 
 You need Rust, Node.js 22, and `amaru-bot` with `list --json`.

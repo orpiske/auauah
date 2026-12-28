@@ -42,7 +42,7 @@ pub struct Thread {
     pub bot: Option<String>,
 }
 
-/// GitHub as the page shows it.
+/// GitHub as the page shows it. A list is `None` until it was read once.
 #[derive(Debug, Default, Serialize)]
 pub struct GitHubView {
     pub ready: bool,
@@ -50,15 +50,17 @@ pub struct GitHubView {
     pub login: Option<String>,
     pub errors: Vec<String>,
     /// Reviews asked of the person that no bot has a ticket for.
-    pub reviews: Vec<Thread>,
+    pub reviews: Option<Vec<Thread>>,
     /// Reviews left out because a bot has a ticket for them.
     pub reviews_with_bots: usize,
     /// The person's own open pull requests.
-    pub pulls: Vec<Thread>,
+    pub pulls: Option<Vec<Thread>>,
     /// Mentions and replies.
-    pub messages: Vec<Thread>,
+    pub messages: Option<Vec<Thread>>,
     /// The other unread notifications.
-    pub notifications: Vec<Thread>,
+    pub notifications: Option<Vec<Thread>>,
+    /// There are older unread ones that were not read.
+    pub more_notifications: bool,
 }
 
 #[derive(Debug, Default)]
@@ -66,9 +68,9 @@ struct State {
     ready: bool,
     login: Option<String>,
     errors: Vec<String>,
-    reviews: Vec<Thread>,
-    pulls: Vec<Thread>,
-    notifications: Vec<Thread>,
+    reviews: Option<Vec<Thread>>,
+    pulls: Option<Vec<Thread>>,
+    notifications: Option<Vec<Thread>>,
 }
 
 #[derive(Debug)]
@@ -282,38 +284,54 @@ impl GitHub {
             bot: key(&thread.url).and_then(|k| taken.get(&k).cloned()),
             ..thread.clone()
         };
-        let (with_bots, reviews): (Vec<_>, Vec<_>) = state
-            .reviews
-            .iter()
-            .map(mark)
-            .partition(|t| t.bot.is_some());
-        // A review asked of the person is in its own list already.
-        let listed = |t: &Thread| {
-            let same = |r: &Thread| key(&r.url).is_some() && key(&r.url) == key(&t.url);
-            t.reason.as_deref() == Some("review_requested") && state.reviews.iter().any(same)
+        let marked = |list: &Option<Vec<Thread>>| -> Option<Vec<Thread>> {
+            Some(list.as_ref()?.iter().map(mark).collect())
         };
-        let unread = state.notifications.iter().filter(|t| !listed(t));
-        let (messages, notifications) = unread.map(mark).partition(is_message);
+        let (with_bots, reviews) = split(marked(&state.reviews), |t| t.bot.is_some());
+        let mut unread = marked(&state.notifications);
+        if let Some(unread) = &mut unread {
+            unread.retain(|t| !state.lists(t));
+        }
+        let (messages, notifications) = split(unread, is_message);
+        let read = state.notifications.as_ref().map_or(0, Vec::len);
         GitHubView {
             ready: state.ready,
             login: state.login.clone(),
             errors: state.errors.clone(),
-            reviews_with_bots: with_bots.len(),
+            reviews_with_bots: with_bots.map_or(0, |t| t.len()),
             reviews,
-            pulls: state.pulls.iter().map(mark).collect(),
+            pulls: marked(&state.pulls),
             messages,
             notifications,
+            more_notifications: read >= PAGES * PER_PAGE,
         }
     }
 }
 
+/// Those that `apart` picks, and the others.
+fn split(
+    list: Option<Vec<Thread>>,
+    apart: impl Fn(&Thread) -> bool,
+) -> (Option<Vec<Thread>>, Option<Vec<Thread>>) {
+    list.map(|l| l.into_iter().partition(apart)).unzip()
+}
+
 impl State {
+    /// Whether `notification` asks for a review that has its own list.
+    fn lists(&self, notification: &Thread) -> bool {
+        let page = key(&notification.url);
+        let mut reviews = self.reviews.iter().flatten();
+        notification.reason.as_deref() == Some("review_requested")
+            && page.is_some()
+            && reviews.any(|r| key(&r.url) == page)
+    }
+
     fn pulls(&mut self, reviews: Result<Vec<Thread>>, own: Result<Vec<Thread>>) {
         if let Some(found) = self.keep("the reviews asked of you", reviews) {
-            self.reviews = found;
+            self.reviews = Some(found);
         }
         if let Some(found) = self.keep("your pull requests", own) {
-            self.pulls = found;
+            self.pulls = Some(found);
         }
     }
 
@@ -322,7 +340,7 @@ impl State {
         let Some((found, wait)) = self.keep("your notifications", read) else {
             return Duration::ZERO;
         };
-        self.notifications = found;
+        self.notifications = Some(found);
         wait
     }
 
