@@ -1,6 +1,7 @@
 //! What GitHub knows about one pull request, and what that means for its
 //! author and its reviewers.
 
+use super::Kind;
 use crate::github::{GitHub, Thread};
 use anyhow::{Context, Result};
 use serde::Deserialize;
@@ -176,8 +177,13 @@ impl Facts {
         threads.values().filter(waits).count()
     }
 
-    /// What the author has to do for their own pull request, if anything.
-    pub fn own(&self, login: &str) -> Option<String> {
+    /// What the author can do for their own pull request: fix or merge it.
+    pub fn own(&self, login: &str) -> Option<(Kind, String)> {
+        let fix = self.to_fix(login).map(|what| (Kind::Own, what));
+        fix.or_else(|| self.to_merge().map(|what| (Kind::Ready, what.into())))
+    }
+
+    fn to_fix(&self, login: &str) -> Option<String> {
         if self.has_conflict() {
             return Some("It has a conflict with the base branch.".into());
         }
@@ -192,10 +198,13 @@ impl Facts {
             return Some(format!("{reviewer} asks for changes."));
         }
         match self.unanswered(login) {
-            0 => {}
-            1 => return Some("A review comment is unanswered.".into()),
-            n => return Some(format!("{n} review comments are unanswered.")),
+            0 => None,
+            1 => Some("A review comment is unanswered.".into()),
+            n => Some(format!("{n} review comments are unanswered.")),
         }
+    }
+
+    fn to_merge(&self) -> Option<&'static str> {
         let ready = self.is_approved() && !self.checks_run();
         if !ready || !self.is_ready() {
             return None;
@@ -203,9 +212,9 @@ impl Facts {
         let verdicts = self.verdicts();
         let mut approvals = verdicts.values().filter(|r| r.state == "APPROVED");
         Some(if approvals.any(|r| self.is_current(r)) {
-            "Approved and green: it can be merged.".into()
+            "Approved and green: it can be merged."
         } else {
-            "Green, and approved before the last push: it can be merged.".into()
+            "Green, and approved before the last push: it can be merged."
         })
     }
 
@@ -330,7 +339,7 @@ mod tests {
 
     #[test]
     fn an_own_pull_request_waits_for_the_first_thing_to_do() {
-        let own = |facts: &Facts| facts.own("me").unwrap_or_default();
+        let own = |facts: &Facts| facts.own("me").map_or_else(String::new, |(_, what)| what);
         assert!(own(&pull("dirty", vec![])).contains("conflict"));
         let mut failing = pull("unstable", vec![]);
         failing.runs = vec![run(Some("success")), run(Some("failure"))];
@@ -351,7 +360,8 @@ mod tests {
                 review("ann", "COMMENTED", "new"),
             ],
         );
-        assert!(approved.own("me").unwrap().contains("can be merged"));
+        let (kind, what) = approved.own("me").unwrap();
+        assert!(kind == Kind::Ready && what.contains("can be merged"));
         approved.runs = vec![run(None)];
         assert_eq!(approved.own("me"), None);
         assert_eq!(pull("clean", vec![]).own("me"), None);
@@ -360,7 +370,7 @@ mod tests {
     #[test]
     fn an_approval_before_the_last_push_says_so() {
         let approved = pull("clean", vec![review("ann", "APPROVED", "old")]);
-        let what = approved.own("me").unwrap();
+        let (_, what) = approved.own("me").unwrap();
         assert!(what.contains("approved before the last push"));
     }
 
@@ -379,7 +389,11 @@ mod tests {
             comment(3, None, "ann", "old"),
             comment(4, Some(1), "me", "new"),
         ];
-        assert_eq!(facts.own("me").unwrap(), "A review comment is unanswered.");
+        let (kind, what) = facts.own("me").unwrap();
+        assert_eq!(
+            (kind, what.as_str()),
+            (Kind::Own, "A review comment is unanswered.")
+        );
     }
 
     #[test]

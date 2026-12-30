@@ -89,3 +89,17 @@ test('the pull requests have two cards', () => {
     ['stale', 0, 'Nothing is stale'],
   ])
 })
+
+test('the reviews say how many are your move too', () => {
+  const pulls: Pulls = {
+    your_move: [pull('ready'), pull('review')],
+    waiting: 0,
+    stale: [],
+    stale_days: 14,
+    errors: [],
+  }
+  const cards = tiles(fleet([], github, pulls))
+  const note = (id: string) => cards.find((card) => card.id === id)?.note
+  expect(note('your_move')).toBe('1 yours, 1 review')
+  expect(note('reviews')).toBe('1 also in Your move')
+})

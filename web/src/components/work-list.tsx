@@ -3,19 +3,21 @@ import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import { CloseButton, FOCUS, SmallButton } from '@/components/ui/small-button'
 import { WorkRow, type Handling } from '@/components/work-row'
 import { relative } from '@/lib/format'
-import { entries, first, handle, keyOf, without, type Handled } from '@/lib/handled'
+import { entries, first, handle, keyOf, without, type Entry, type Handled } from '@/lib/handled'
 import type { Place } from '@/lib/place'
 import { useChange } from '@/lib/use-change'
 import {
   groups,
   look,
   setAside,
+  SHORT,
   shortName,
   showHidden,
   SUGGESTIONS,
   type Board,
   type Group,
   type Project,
+  type Suggestion,
 } from '@/lib/triage'
 import { cn } from '@/lib/utils'
 
@@ -38,11 +40,13 @@ export function WorkList({
 }) {
   // A project may have left the settings since the address was kept.
   const repo = board.projects.find((p) => p.repo === place.project)?.repo ?? null
+  const only = place.suggestion
   const [handled, setHandled] = useState<Handled[]>([])
   const changed = useRef<string | null>(null)
   const settled = useRef(0)
   const all = entries(board.items, handled)
-  const shown = all.filter(({ item }) => !repo || item.repo === repo)
+  const ofProject = all.filter(({ item }) => !repo || item.repo === repo)
+  const shown = ofProject.filter(({ item }) => !only || item.suggestion === only)
   const handling: Handling = {
     takesFocus: (item) => {
       const takes = changed.current === keyOf(item)
@@ -73,13 +77,22 @@ export function WorkList({
           <CardTitle>Work to hand out</CardTitle>
           <CloseButton onClick={onClose} />
         </div>
-        {board.projects.length > 1 && (
-          <Projects
-            board={board}
-            repo={repo}
-            onPick={(project) => onPlace({ ...place, project })}
+        <div className="flex flex-col gap-2">
+          {board.projects.length > 1 && (
+            <Chips
+              label="Project"
+              choices={projectChoices(board)}
+              chosen={repo}
+              onPick={(project) => onPlace({ ...place, project })}
+            />
+          )}
+          <Chips
+            label="Suggestion"
+            choices={suggestionChoices(ofProject)}
+            chosen={only}
+            onPick={(suggestion) => onPlace({ ...place, suggestion })}
           />
-        )}
+        </div>
       </CardHeader>
       {board.errors.map((error) => (
         <p key={error} role="alert" className="border-t border-border px-5 py-3 text-body-sm">
@@ -93,7 +106,8 @@ export function WorkList({
       )}
       {groups(shown).map((group) => (
         <Section
-          key={`${repo} ${group.suggestion}`}
+          key={`${repo} ${only} ${group.suggestion}`}
+          whole={only !== null}
           group={group}
           projects={board.projects}
           handling={handling}
@@ -109,38 +123,59 @@ export function WorkList({
   )
 }
 
-function Projects({
-  board,
-  repo,
+interface Choice<T> {
+  /** Null for no limit. */
+  value: T | null
+  label: string
+}
+
+function projectChoices({ items, projects }: Board): Choice<string>[] {
+  const count = (repo: string) => items.filter((item) => item.repo === repo).length
+  const each = projects.map(({ repo }) => ({
+    value: repo,
+    label: `${shortName(repo, projects)} ${count(repo)}`,
+  }))
+  return [{ value: null, label: `All ${items.length}` }, ...each]
+}
+
+/** The suggestions with how many issues of each wait for the person. */
+function suggestionChoices(list: Entry[]): Choice<Suggestion>[] {
+  const waits = list.filter(({ done }) => done === null)
+  const count = (of: Suggestion) => waits.filter(({ item }) => item.suggestion === of).length
+  const each = (Object.keys(SHORT) as Suggestion[]).map((value) => ({
+    value,
+    label: `${SHORT[value]} ${count(value)}`,
+  }))
+  return [{ value: null, label: 'Any suggestion' }, ...each]
+}
+
+/** Buttons that limit the list, of which one is chosen. */
+function Chips<T extends string>({
+  label,
+  choices,
+  chosen,
   onPick,
 }: {
-  board: Board
-  repo: string | null
-  onPick: (repo: string | null) => void
+  label: string
+  choices: Choice<T>[]
+  chosen: T | null
+  onPick: (value: T | null) => void
 }) {
-  const count = (of: string) => board.items.filter((item) => item.repo === of).length
-  const choices = [
-    { of: null, label: `All ${board.items.length}` },
-    ...board.projects.map((p) => ({
-      of: p.repo,
-      label: `${shortName(p.repo, board.projects)} ${count(p.repo)}`,
-    })),
-  ]
   return (
-    <fieldset className="flex flex-wrap gap-1.5" aria-label="Project">
-      {choices.map(({ of, label }) => (
+    <fieldset className="flex flex-wrap gap-1.5" aria-label={label}>
+      {choices.map(({ value, label: text }) => (
         <button
-          key={label}
+          key={value}
           type="button"
-          aria-pressed={of === repo}
-          onClick={() => onPick(of)}
+          aria-pressed={value === chosen}
+          onClick={() => onPick(value)}
           className={cn(
             'cursor-pointer rounded-full border border-border px-3 py-0.5 text-label font-normal hover:border-primary pointer-coarse:py-2',
             FOCUS,
-            of === repo && 'border-primary text-primary',
+            value === chosen && 'border-primary text-primary',
           )}
         >
-          {label}
+          {text}
         </button>
       ))}
     </fieldset>
@@ -149,14 +184,17 @@ function Projects({
 
 function Section({
   group,
+  whole,
   projects,
   handling,
 }: {
   group: Group
+  /** Show all of it from the start. */
+  whole: boolean
   projects: Project[]
   handling: Handling
 }) {
-  const [all, setAll] = useState(false)
+  const [all, setAll] = useState(whole)
   const { list, suggestion } = group
   const shown = all ? list : first(list, FIRST)
   const waiting = list.filter(({ done }) => done === null).length

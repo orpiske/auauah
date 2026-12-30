@@ -71,7 +71,8 @@ export interface GitHub {
 
 /** A pull request, and what is left to do for it. */
 export interface Pull extends Thread {
-  kind: 'own' | 'review' | 'updates' | 'other'
+  /** `ready` is an own one that can be merged now. */
+  kind: 'own' | 'ready' | 'review' | 'updates' | 'other'
   what: string
   /** Who has to act, when it is someone else and known. */
   waits_for: string | null

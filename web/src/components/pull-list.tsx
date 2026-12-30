@@ -6,6 +6,12 @@ import { days, relative } from '@/lib/format'
 
 const NOT_READ = 'This list was not read yet.'
 
+const GROUPS: [Pull['kind'], string][] = [
+  ['ready', 'Ready to merge'],
+  ['own', 'Yours to fix'],
+  ['review', 'Reviews'],
+]
+
 export function YourMove({ pulls, onClose }: { pulls: Pulls; onClose: () => void }) {
   const { your_move: list, waiting } = pulls
   const others =
@@ -19,21 +25,31 @@ export function YourMove({ pulls, onClose }: { pulls: Pulls; onClose: () => void
       footer={waiting > 0 ? others : null}
       onClose={onClose}
     >
-      {list?.map((pull) => (
-        <Row
-          key={pull.url}
-          pull={pull}
-          when={pull.updated_at && `updated ${relative(pull.updated_at)}`}
-          badge={
-            pull.kind === 'own' ? (
-              <Badge tone="success">Yours</Badge>
-            ) : (
-              <Badge tone="info">Review</Badge>
-            )
-          }
-        />
+      {GROUPS.map(([kind, title]) => (
+        <Group key={kind} title={title} pulls={list?.filter((pull) => pull.kind === kind) ?? []} />
       ))}
     </ListCard>
+  )
+}
+
+function Group({ title, pulls }: { title: string; pulls: Pull[] }) {
+  if (pulls.length === 0) return null
+  return (
+    <li>
+      <h3 className="flex gap-2 bg-muted/60 px-5 py-2 text-body-sm font-medium">
+        {title}
+        <span className="font-normal text-muted-foreground">{pulls.length}</span>
+      </h3>
+      <ul className="divide-y divide-border">
+        {pulls.map((pull) => (
+          <Row
+            key={pull.url}
+            pull={pull}
+            when={pull.updated_at && `updated ${relative(pull.updated_at)}`}
+          />
+        ))}
+      </ul>
+    </li>
   )
 }
 
@@ -65,8 +81,8 @@ function staleBadge({ kind, waits_for }: Pull): ReactNode {
 }
 
 /** A pull request with what is left to do. */
-function Row({ pull, when, badge }: { pull: Pull; when: string | null; badge: ReactNode }) {
-  const facts = [pull.reference, pull.kind !== 'own' && pull.author, when]
+function Row({ pull, when, badge }: { pull: Pull; when: string | null; badge?: ReactNode }) {
+  const facts = [pull.reference, pull.kind !== 'own' && pull.kind !== 'ready' && pull.author, when]
   return (
     <li>
       <a
