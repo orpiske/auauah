@@ -11,11 +11,11 @@ export const badgeVariants = cva(
       tone: {
         neutral: 'bg-secondary text-secondary-foreground',
         highlight: 'bg-accent text-accent-foreground',
-        info: 'border border-info/40 bg-info/10 text-info',
+        info: 'border border-info/40 bg-info/5 text-info',
         primary: 'border border-primary/40 bg-primary/10 text-primary',
         success: 'border border-success/40 bg-success/10 text-success',
         warning: 'border border-warning/40 bg-warning/10 text-warning',
-        destructive: 'border border-destructive/40 bg-destructive/10 text-destructive',
+        destructive: 'border border-destructive/40 bg-destructive/5 text-destructive',
         muted: 'border border-border text-muted-foreground',
       },
     },

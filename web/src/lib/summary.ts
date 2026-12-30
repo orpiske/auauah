@@ -18,6 +18,7 @@ export interface Tile {
 }
 
 const KINDS: Record<Kind, [one: string, many: string]> = {
+  offline: ['not answering', 'not answering'],
   setup: ['setup', 'setups'],
   sign_in: ['sign-in', 'sign-ins'],
   question: ['question', 'questions'],

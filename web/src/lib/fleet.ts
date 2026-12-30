@@ -4,7 +4,8 @@ import { reachableFleet } from './links'
 export type Status =
   'stopped' | 'connecting' | 'offline' | 'needs_setup' | 'needs_sign_in' | 'working' | 'idle'
 
-export type Kind = 'setup' | 'sign_in' | 'question' | 'approval' | 'input' | 'blocked' | 'review'
+export type Kind =
+  'offline' | 'setup' | 'sign_in' | 'question' | 'approval' | 'input' | 'blocked' | 'review'
 
 export interface Ticket {
   id: number

@@ -43,6 +43,8 @@ const REASONS: Record<string, string> = {
 /** What the item asks for, in one line. */
 export function heading(item: Item): string {
   switch (item.kind) {
+    case 'offline':
+      return 'The bot is not answering'
     case 'setup':
       return 'Finish the setup'
     case 'sign_in':

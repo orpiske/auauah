@@ -29,12 +29,12 @@ export function Tiles({
           aria-expanded={open === tile.id}
           onClick={() => onToggle(tile.id)}
           className={cn(
-            'cursor-pointer rounded-lg border border-border bg-card p-4 text-left text-card-foreground shadow-sm hover:border-primary',
+            'flex cursor-pointer flex-col rounded-lg border border-border bg-card p-4 text-left text-card-foreground shadow-sm hover:border-primary',
             'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
             open === tile.id && 'border-primary ring-1 ring-primary',
           )}
         >
-          <span className="flex items-center justify-between gap-2 text-body-sm font-medium">
+          <span className="flex w-full items-center justify-between gap-2 text-body-sm font-medium">
             {tile.label}
             {tile.urgent && (
               <span className="size-2 shrink-0 rounded-full bg-warning" aria-hidden="true" />

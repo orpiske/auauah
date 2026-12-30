@@ -6,6 +6,7 @@ import {
   Settings,
   SquarePen,
   Stamp,
+  Unplug,
   type LucideIcon,
 } from 'lucide-react'
 import { ListCard } from '@/components/list-card'
@@ -13,6 +14,7 @@ import type { Item, Kind } from '@/lib/fleet'
 import { heading, relative } from '@/lib/format'
 
 const ICONS: Record<Kind, LucideIcon> = {
+  offline: Unplug,
   setup: Settings,
   sign_in: KeyRound,
   question: CircleQuestionMark,

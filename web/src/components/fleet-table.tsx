@@ -42,11 +42,11 @@ export function FleetTable({ bots }: { bots: Bot[] }) {
               <TableRow>
                 <TableHead>Bot</TableHead>
                 <TableHead>Status</TableHead>
-                <TableHead>Working on</TableHead>
-                <TableHead>Queued</TableHead>
-                <TableHead>Blocked</TableHead>
-                <TableHead>In review</TableHead>
-                <TableHead>Version</TableHead>
+                <TableHead className="max-sm:hidden">Working on</TableHead>
+                <TableHead className="max-lg:hidden">Queued</TableHead>
+                <TableHead className="max-lg:hidden">Blocked</TableHead>
+                <TableHead className="max-lg:hidden">In review</TableHead>
+                <TableHead className="max-lg:hidden">Version</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
@@ -63,22 +63,35 @@ export function FleetTable({ bots }: { bots: Bot[] }) {
 
 function Row({ bot }: { bot: Bot }) {
   const { label, tone } = STATUS[bot.status]
+  // The columns that a narrow screen has no room for.
+  const facts = [
+    bot.queued > 0 && `${bot.queued} queued`,
+    bot.blocked > 0 && `${bot.blocked} blocked`,
+    bot.in_review > 0 && `${bot.in_review} in review`,
+    version(bot.version, bot.revision),
+  ]
   return (
     <TableRow>
       <TableCell>
         <Name bot={bot} />
         <div className="text-label font-normal text-muted-foreground">{bot.repos.join(', ')}</div>
+        <div className="mt-1 sm:hidden">
+          <Work bot={bot} />
+        </div>
+        <div className="mt-1 text-label font-normal text-muted-foreground lg:hidden">
+          {facts.filter(Boolean).join(' · ')}
+        </div>
       </TableCell>
       <TableCell>
         <Badge tone={tone}>{label}</Badge>
       </TableCell>
-      <TableCell className="min-w-56">
+      <TableCell className="min-w-56 max-sm:hidden">
         <Work bot={bot} />
       </TableCell>
-      <TableCell>{bot.queued}</TableCell>
-      <TableCell>{bot.blocked}</TableCell>
-      <TableCell>{bot.in_review}</TableCell>
-      <TableCell className="whitespace-nowrap text-muted-foreground">
+      <TableCell className="max-lg:hidden">{bot.queued}</TableCell>
+      <TableCell className="max-lg:hidden">{bot.blocked}</TableCell>
+      <TableCell className="max-lg:hidden">{bot.in_review}</TableCell>
+      <TableCell className="whitespace-nowrap text-muted-foreground max-lg:hidden">
         {version(bot.version, bot.revision)}
       </TableCell>
     </TableRow>

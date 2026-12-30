@@ -1,9 +1,10 @@
 import { useRef, useState } from 'react'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
-import { FOCUS, SmallButton } from '@/components/ui/small-button'
+import { CloseButton, FOCUS, SmallButton } from '@/components/ui/small-button'
 import { WorkRow, type Handling } from '@/components/work-row'
 import { relative } from '@/lib/format'
 import { entries, first, handle, keyOf, without, type Handled } from '@/lib/handled'
+import type { Place } from '@/lib/place'
 import { useChange } from '@/lib/use-change'
 import {
   groups,
@@ -24,8 +25,19 @@ const FIRST = 5
 const SETTLE = 500
 
 /** The issues that need a decision, with what the model suggests for each. */
-export function WorkList({ board, onClose }: { board: Board; onClose: () => void }) {
-  const [repo, setRepo] = useState<string | null>(null)
+export function WorkList({
+  board,
+  place,
+  onPlace,
+  onClose,
+}: {
+  board: Board
+  place: Place
+  onPlace: (place: Place) => void
+  onClose: () => void
+}) {
+  // A project may have left the settings since the address was kept.
+  const repo = board.projects.find((p) => p.repo === place.project)?.repo ?? null
   const [handled, setHandled] = useState<Handled[]>([])
   const changed = useRef<string | null>(null)
   const settled = useRef(0)
@@ -59,15 +71,15 @@ export function WorkList({ board, onClose }: { board: Board; onClose: () => void
       <CardHeader className="gap-3 pb-4">
         <div className="flex items-baseline justify-between gap-4">
           <CardTitle>Work to hand out</CardTitle>
-          <button
-            type="button"
-            onClick={onClose}
-            className="cursor-pointer text-body-sm text-primary hover:underline"
-          >
-            Close
-          </button>
+          <CloseButton onClick={onClose} />
         </div>
-        {board.projects.length > 1 && <Projects board={board} repo={repo} onPick={setRepo} />}
+        {board.projects.length > 1 && (
+          <Projects
+            board={board}
+            repo={repo}
+            onPick={(project) => onPlace({ ...place, project })}
+          />
+        )}
       </CardHeader>
       {board.errors.map((error) => (
         <p key={error} role="alert" className="border-t border-border px-5 py-3 text-body-sm">
@@ -123,9 +135,9 @@ function Projects({
           aria-pressed={of === repo}
           onClick={() => onPick(of)}
           className={cn(
-            'cursor-pointer rounded-full border border-border px-3 py-0.5 text-label font-normal hover:border-primary',
+            'cursor-pointer rounded-full border border-border px-3 py-0.5 text-label font-normal hover:border-primary pointer-coarse:py-2',
             FOCUS,
-            of === repo && 'border-primary bg-primary/10 text-primary',
+            of === repo && 'border-primary text-primary',
           )}
         >
           {label}

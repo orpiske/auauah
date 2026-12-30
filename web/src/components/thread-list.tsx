@@ -14,8 +14,6 @@ const TITLES: Record<GitHubList, string> = {
   notifications: 'Other notifications',
 }
 
-export const isGitHubList = (id: ListId | null): id is GitHubList => id !== null && id in TITLES
-
 /** One of the lists read from GitHub. */
 export function ThreadList({
   github,

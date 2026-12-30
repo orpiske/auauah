@@ -8,7 +8,7 @@ use crate::{
     settings::Settings,
 };
 use anyhow::Result;
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use std::{
     collections::BTreeMap,
@@ -18,6 +18,9 @@ use std::{
 
 /// How often `amaru-bot` is asked which bots there are.
 const DISCOVERY: Duration = Duration::from_secs(30);
+/// How long a bot may not answer before the person has to look. A restart or
+/// an update takes less.
+const SILENCE: TimeDelta = TimeDelta::minutes(10);
 const RUNNING: &str = "running";
 
 /// Where a bot is, from `amaru-bot` or the settings file.
@@ -39,6 +42,8 @@ struct Bot {
     last: Option<(DateTime<Utc>, Reading)>,
     /// Why the newest read failed.
     error: Option<String>,
+    /// When the first of the failed reads was.
+    failing_since: Option<DateTime<Utc>>,
 }
 
 impl Bot {
@@ -48,6 +53,7 @@ impl Bot {
             token,
             last: None,
             error: None,
+            failing_since: None,
         }
     }
 }
@@ -223,8 +229,12 @@ impl Fleet {
             Ok(reading) => {
                 now.last = Some((Utc::now(), reading));
                 now.error = None;
+                now.failing_since = None;
             }
-            Err(e) => now.error = Some(format!("{e:#}")),
+            Err(e) => {
+                now.error = Some(format!("{e:#}"));
+                now.failing_since.get_or_insert_with(Utc::now);
+            }
         }
     }
 
@@ -261,18 +271,27 @@ impl Fleet {
 
     pub fn view(&self) -> FleetView {
         let state = self.lock();
-        let taken = taken(&state.bots);
-        FleetView {
-            ready: state.looked.is_some(),
-            discovery_error: state.discovery_error.clone(),
-            attention: attention::list(state.bots.iter().filter_map(|(name, bot)| {
+        let now = Utc::now();
+        let silent = state
+            .bots
+            .iter()
+            .filter_map(|(name, bot)| silent(name, bot, now));
+        let mut attention: Vec<_> = silent.collect();
+        attention.extend(attention::list(state.bots.iter().filter_map(
+            |(name, bot)| {
                 let (_, reading) = bot.last.as_ref()?;
                 (bot.found.state == RUNNING).then_some((
                     name.as_str(),
                     bot.found.url.as_deref()?,
                     reading,
                 ))
-            })),
+            },
+        )));
+        let taken = taken(&state.bots);
+        FleetView {
+            ready: state.looked.is_some(),
+            discovery_error: state.discovery_error.clone(),
+            attention,
             bots: state.bots.iter().map(|(n, b)| view(n, b)).collect(),
             github: self.github.as_ref().map(|g| g.view(&taken)),
             pulls: self.github.as_ref().map(|_| self.pulls.view(&taken)),
@@ -313,6 +332,7 @@ fn merge(bots: &mut BTreeMap<String, Bot>, rows: Vec<amaru_bot::Row>) {
                 // Started, stopped or replaced: an old error says nothing now.
                 bot.found = found;
                 bot.error = None;
+                bot.failing_since = None;
             }
             None => {
                 bots.insert(row.name, Bot::new(found, None));
@@ -340,6 +360,13 @@ fn status(bot: &Bot) -> Status {
     } else {
         Status::Idle
     }
+}
+
+/// What to say about a bot that has not answered for too long.
+fn silent(name: &str, bot: &Bot, now: DateTime<Utc>) -> Option<attention::Item> {
+    let (since, why) = (bot.failing_since?, bot.error.as_deref()?);
+    let long = bot.found.state == RUNNING && now - since >= SILENCE;
+    long.then(|| attention::offline(name, bot.found.url.as_deref(), since, why))
 }
 
 /// The signed-out agents of all the bot's projects, each once.
@@ -381,5 +408,32 @@ fn view(name: &str, bot: &Bot) -> BotView {
         queued: count(reading, "QUEUED"),
         in_review: count(reading, "AWAITING_REVIEW"),
         blocked: count(reading, "BLOCKED"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_bot_needs_the_person_only_after_a_while() {
+        let found = Found {
+            state: RUNNING.into(),
+            url: Some("http://a".into()),
+            image: None,
+            local: true,
+        };
+        let mut bot = Bot::new(found, None);
+        let now = Utc::now();
+        bot.error = Some("no answer".into());
+        bot.failing_since = Some(now - TimeDelta::minutes(9));
+        assert_eq!(silent("a", &bot, now), None);
+        let item = silent("a", &bot, now + TimeDelta::minutes(1)).unwrap();
+        assert_eq!(
+            (item.kind, item.detail.as_str()),
+            (attention::Kind::Offline, "no answer")
+        );
+        bot.found.state = "stopped".into();
+        assert_eq!(silent("a", &bot, now + TimeDelta::hours(1)), None);
     }
 }
