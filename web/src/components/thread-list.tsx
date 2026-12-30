@@ -4,7 +4,10 @@ import type { GitHub, Thread } from '@/lib/fleet'
 import { reasonLabel, relative } from '@/lib/format'
 import type { ListId } from '@/lib/summary'
 
-const TITLES: Record<Exclude<ListId, 'attention'>, string> = {
+/** The lists that have only links to GitHub. */
+type GitHubList = Exclude<ListId, 'attention' | 'work'>
+
+const TITLES: Record<GitHubList, string> = {
   reviews: 'Reviews asked of you',
   messages: 'Mentions and replies',
   pulls: 'Your open pull requests',
@@ -18,7 +21,7 @@ export function ThreadList({
   onClose,
 }: {
   github: GitHub
-  id: Exclude<ListId, 'attention'>
+  id: GitHubList
   onClose: () => void
 }) {
   const threads = github[id]

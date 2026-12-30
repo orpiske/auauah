@@ -1,11 +1,11 @@
 //! The hosted model, behind an OpenAI-compatible endpoint. It gets text only:
 //! no tools and no tokens, and it can only answer with one of the suggestions.
 
-use super::issues::Issue;
-use crate::settings::{ModelSettings, ProjectSettings};
+use super::{issues::Issue, store};
+use crate::settings::{ModelSettings, ProjectSettings, Settings};
 use anyhow::{Context, Result, anyhow, bail};
 use reqwest::StatusCode;
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::{
     fmt::Write as _,
@@ -37,7 +37,7 @@ Answer with one JSON object and nothing else:
 - `missing`: for `analyze`, the questions the analysis should answer; for `ask`, the questions for the reporter; for `person`, the decisions to make; for `implement`, an empty list. At most four, each one short.
 "#;
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 pub enum Suggestion {
     Implement,
@@ -46,7 +46,7 @@ pub enum Suggestion {
     Person,
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, PartialEq, Eq, PartialOrd, Ord)]
+#[derive(Clone, Copy, Debug, Deserialize, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Confidence {
     High,
@@ -55,7 +55,7 @@ pub enum Confidence {
 }
 
 /// What the model says about one issue.
-#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[derive(Clone, Debug, Deserialize, Serialize, PartialEq, Eq)]
 pub struct Verdict {
     pub suggestion: Suggestion,
     pub confidence: Confidence,
@@ -103,7 +103,14 @@ struct Usage {
 }
 
 impl Model {
-    pub fn new(settings: ModelSettings, prompt: &str) -> Result<Self> {
+    /// The model of the settings, with their prompt.
+    pub fn from(settings: &Settings) -> Result<Option<Self>> {
+        let prompt = settings.prompt_text()?;
+        let model = settings.model.clone();
+        model.map(|m| Self::new(m, &prompt)).transpose()
+    }
+
+    fn new(settings: ModelSettings, prompt: &str) -> Result<Self> {
         let key = settings.key()?;
         let http = reqwest::Client::builder()
             .timeout(TIMEOUT)
@@ -122,6 +129,15 @@ impl Model {
 
     pub fn name(&self) -> &str {
         &self.settings.name
+    }
+
+    pub const fn daily_limit(&self) -> u64 {
+        self.settings.daily_limit
+    }
+
+    /// Tells this model and prompt from others.
+    pub fn id(&self) -> String {
+        store::hash([self.settings.name.as_str(), &self.prompt])
     }
 
     /// Tokens sent and received so far.

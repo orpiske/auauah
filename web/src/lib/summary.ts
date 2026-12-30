@@ -1,7 +1,7 @@
 import type { Fleet, GitHub, Item, Kind, Thread } from './fleet'
 import { relative } from './format'
 
-export type ListId = 'attention' | 'reviews' | 'messages' | 'pulls' | 'notifications'
+export type ListId = 'attention' | 'work' | 'reviews' | 'messages' | 'pulls' | 'notifications'
 
 /** A card of the dashboard: a number, and the list behind it. */
 export interface Tile {

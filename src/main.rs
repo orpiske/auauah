@@ -2,7 +2,7 @@ use anyhow::{Context, Result, bail};
 use auauah::{
     fleet::Fleet,
     settings::Settings,
-    triage::{Scope, Triager},
+    triage::{Board, Scope, Triager},
     web,
 };
 use clap::{Parser, Subcommand};
@@ -97,18 +97,22 @@ async fn triage(settings: Settings, repos: &[String], scope: &Scope) -> Result<(
 
 async fn serve(settings: Settings) -> Result<()> {
     let listen = settings.listen;
-    let fleet = Fleet::new(settings)?;
+    let fleet = Fleet::new(settings.clone())?;
+    let board = Board::new(settings, Arc::clone(&fleet))?;
     let listener = tokio::net::TcpListener::bind(listen)
         .await
         .with_context(|| format!("cannot listen on {listen}"))?;
     println!("Auauah: http://{listen}");
-    let watch = tokio::spawn(Arc::clone(&fleet).watch());
-    axum::serve(listener, web::router(fleet))
+    let mut tasks = tokio::task::JoinSet::new();
+    tasks.spawn(Arc::clone(&fleet).watch());
+    if let Some(board) = &board {
+        tasks.spawn(Arc::clone(board).watch());
+    }
+    axum::serve(listener, web::router(fleet, board))
         .with_graceful_shutdown(async {
             // Without the signal handler, the system's default ends the process.
             let _ = tokio::signal::ctrl_c().await;
         })
         .await?;
-    watch.abort();
     Ok(())
 }

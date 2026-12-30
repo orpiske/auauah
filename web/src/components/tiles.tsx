@@ -12,7 +12,13 @@ export function Tiles({
   onToggle: (id: ListId) => void
 }) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-5">
+    <div
+      className={cn(
+        'grid grid-cols-2 gap-3 sm:gap-4',
+        tiles.length === 6 ? 'lg:grid-cols-3' : 'lg:grid-cols-5',
+        tiles.length % 2 === 1 && 'max-lg:*:first:col-span-2',
+      )}
+    >
       {tiles.map((tile) => (
         <button
           key={tile.id}
@@ -22,7 +28,6 @@ export function Tiles({
           className={cn(
             'cursor-pointer rounded-lg border border-border bg-card p-4 text-left text-card-foreground shadow-sm hover:border-primary',
             'focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring',
-            'max-lg:first:col-span-2',
             open === tile.id && 'border-primary ring-1 ring-primary',
           )}
         >
