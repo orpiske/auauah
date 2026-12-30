@@ -30,6 +30,12 @@ pub struct Settings {
     /// The file with the prompt for the model, relative to the settings file;
     /// without it, the built-in one.
     pub prompt: Option<PathBuf>,
+    /// Minutes between two looks at the issues for the page; 0 to look only
+    /// when asked.
+    pub triage_minutes: u64,
+    /// Where the suggestions are kept: next to the settings file, with the
+    /// same name, unless it is set.
+    pub database: Option<PathBuf>,
 }
 
 /// A repository whose issues need suggestions.
@@ -88,6 +94,13 @@ pub struct ModelSettings {
     /// The environment variable that holds the key, if the endpoint wants one.
     #[serde(default)]
     pub key_env: Option<String>,
+    /// Issues that the page sends to the model in a day at most.
+    #[serde(default = "daily_limit")]
+    pub daily_limit: u64,
+}
+
+const fn daily_limit() -> u64 {
+    200
 }
 
 impl ModelSettings {
@@ -147,6 +160,8 @@ impl Default for Settings {
             projects: Vec::new(),
             model: None,
             prompt: None,
+            triage_minutes: 60,
+            database: None,
         }
     }
 }
@@ -160,6 +175,8 @@ impl Settings {
                 let mut settings = settings.with_context(|| format!("in {}", path.display()))?;
                 let folder = path.parent().unwrap_or(Path::new(""));
                 settings.prompt = settings.prompt.map(|prompt| folder.join(prompt));
+                let database = settings.database.take().map(|file| folder.join(file));
+                settings.database = database.or_else(|| Some(path.with_extension("db")));
                 Ok(settings)
             }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !required => Ok(Self::default()),
@@ -290,6 +307,10 @@ mod tests {
         std::fs::write(dir.path().join("mine.md"), "Mine").unwrap();
         let settings = Settings::load(&path, true).unwrap();
         assert_eq!(settings.prompt_text().unwrap(), "Mine");
+        assert_eq!(
+            settings.database.as_deref(),
+            Some(dir.path().join("auauah.db").as_path())
+        );
         let listed = settings.project("O/a").unwrap();
         assert_eq!(
             (listed.implement.as_str(), listed.analyze.as_str()),

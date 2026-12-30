@@ -58,6 +58,7 @@ pub struct Issue {
     #[serde(skip)]
     pub comments: Vec<Comment>,
     pub created_at: Option<DateTime<Utc>>,
+    pub updated_at: Option<DateTime<Utc>>,
     pub pull_request: Option<IgnoredAny>,
     pub sub_issues_summary: Option<SubIssues>,
     pub issue_dependencies_summary: Option<Dependencies>,
@@ -103,6 +104,16 @@ impl Issue {
         ];
         (self.comments, _) = github.get(token, &path, &query).await?;
         Ok(self)
+    }
+
+    /// What a list shows of it.
+    pub fn without_text(&self) -> Self {
+        Self {
+            number: self.number,
+            title: self.title.clone(),
+            html_url: self.html_url.clone(),
+            ..Self::default()
+        }
     }
 
     pub fn has_label(&self, name: &str) -> bool {

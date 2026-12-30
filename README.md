@@ -5,9 +5,9 @@ bots on a machine. It shows what waits for you in any of them (questions,
 approvals, blocked tickets, pull requests to review, agents to sign in) and
 how each bot is doing.
 
-The page only shows things for now: a click opens the bot, or the pull
-request, where you act. The bots keep all their own state, and work the same
-when Auauah is not running.
+The page changes nothing at the bots or on GitHub: a click opens the bot, or
+the pull request, where you act. The bots keep all their own state, and work
+the same when Auauah is not running.
 
 The top of the page is a row of cards with numbers. A click on one opens its
 list below.
@@ -39,19 +39,13 @@ its name: it must be you, not a bot. If it is a bot's, set `github.token` in
 
 ## Suggestions for open issues
 
-`auauah triage` looks at the open issues of your projects and suggests what to
-do with each: give it to a bot, ask a bot for an analysis, ask the reporter, or
-leave it to a person. It prints a report in Markdown and changes nothing on
-GitHub.
-
-```sh
-auauah triage > report.md                         # the projects of auauah.yaml
-auauah triage amaru-oss/amaru-light --limit 10    # one project, ten issues
-auauah triage amaru-oss/amaru-light --issue 42    # one issue
-```
+Auauah looks at the open issues of your projects and suggests what to do with
+each: give it to a bot, ask a bot for an analysis, ask the reporter, or leave it
+to a person. It changes nothing on GitHub: you add the label.
 
 List your `projects` in `auauah.yaml`, with the labels they use, and the
 `model` that judges: [auauah.example.yaml](auauah.example.yaml) shows both.
+Restart Auauah after a change.
 
 Rules come first. They set aside an issue that has an assignee, a bot's ticket,
 an open pull request that closes it, a label a bot acts on, sub-issues, or an
@@ -60,9 +54,35 @@ comments: it does not see the code, and has no access to GitHub. The issues'
 text goes to the endpoint you set, so use another Auauah, with its own
 settings, for projects that need another one.
 
+### On the page
+
+The card **Work to hand out** opens the list. **Not now** hides an issue until
+it changes. **Wrong** moves it to the suggestion you choose, and Auauah keeps
+both.
+
+Auauah reads the issues when it starts and then every hour (`triage_minutes`),
+or when you click **Look again**. The model gets only new and changed issues,
+and at most 200 a day (`model.daily_limit`). After a change of the prompt or
+the model, the list offers to judge the old ones again. The suggestions and your
+answers are in a database next to the settings file, such as `auauah.db`.
+
+### As a report
+
+`auauah triage` prints a report in Markdown. It judges every time and does not
+use the database.
+
+```sh
+auauah triage > report.md                         # the projects of auauah.yaml
+auauah triage amaru-oss/amaru-light --limit 10    # one project, ten issues
+auauah triage amaru-oss/amaru-light --issue 42    # one issue
+```
+
 `--limit` is the number of issues of each project that go to the model, 40
-unless you say otherwise. To change how it judges, run
-`auauah prompt > triage.md`, edit the file and set `prompt: triage.md`.
+unless you say otherwise.
+
+### Your own prompt
+
+Run `auauah prompt > triage.md`, edit the file and set `prompt: triage.md`.
 
 ## Settings
 

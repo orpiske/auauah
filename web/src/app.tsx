@@ -4,9 +4,11 @@ import { FleetTable } from '@/components/fleet-table'
 import { NeedsYou } from '@/components/needs-you'
 import { ThreadList } from '@/components/thread-list'
 import { Tiles } from '@/components/tiles'
+import { WorkList } from '@/components/work-list'
 import { Skeleton } from '@/components/ui/skeleton'
 import { fleetQuery, type Fleet } from '@/lib/fleet'
 import { tiles, type ListId } from '@/lib/summary'
+import { boardQuery, workTile } from '@/lib/triage'
 
 export function App() {
   const { data: fleet, isError } = useQuery(fleetQuery)
@@ -33,12 +35,16 @@ export function App() {
 
 function Dashboard({ fleet }: { fleet: Fleet }) {
   const [open, setOpen] = useState<ListId | null>(null)
+  const { data: board } = useQuery(boardQuery)
+  const [first, ...others] = tiles(fleet)
+  const cards = [first, board && workTile(board), ...others].filter((tile) => !!tile)
   const close = () => setOpen(null)
   return (
     <>
-      <Tiles tiles={tiles(fleet)} open={open} onToggle={(id) => setOpen(id === open ? null : id)} />
+      <Tiles tiles={cards} open={open} onToggle={(id) => setOpen(id === open ? null : id)} />
       {open === 'attention' && <NeedsYou items={fleet.attention} onClose={close} />}
-      {open && open !== 'attention' && fleet.github && (
+      {open === 'work' && board && <WorkList board={board} onClose={close} />}
+      {open && open !== 'attention' && open !== 'work' && fleet.github && (
         <ThreadList github={fleet.github} id={open} onClose={close} />
       )}
       <FleetTable bots={fleet.bots} />

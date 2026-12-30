@@ -2,8 +2,10 @@
 //! `auauah triage` against a small fake GitHub and a fake model.
 
 use auauah::{
+    fleet::Fleet,
     settings::{GitHubSettings, ModelSettings, ProjectSettings, Settings},
-    triage::{Scope, Triager},
+    triage::{Board, Scope, Triager},
+    web,
 };
 use axum::{
     Json, Router,
@@ -121,6 +123,7 @@ async fn settings(requests: Option<&Requests>) -> Settings {
             name: "m".into(),
             // Cargo sets this one for every test.
             key_env: Some("CARGO_PKG_NAME".into()),
+            daily_limit: 200,
         });
     }
     settings
@@ -197,4 +200,133 @@ async fn a_missing_key_stops_before_anything_is_read() {
     settings.model.as_mut().unwrap().key_env = Some("AUAUAH_NO_SUCH_KEY".into());
     let error = Triager::new(settings).await.unwrap_err();
     assert!(error.to_string().contains("AUAUAH_NO_SUCH_KEY"));
+}
+
+/// The page of these settings, after a first look at the issues.
+async fn page(settings: Settings) -> (Arc<Board>, String) {
+    let settings = Settings {
+        projects: vec![ProjectSettings::new("o/a")],
+        ..settings
+    };
+    let fleet = Fleet::new(settings.clone()).unwrap();
+    let board = Board::new(settings, Arc::clone(&fleet)).unwrap().unwrap();
+    board.round().await;
+    let url = serve(web::router(fleet, Some(Arc::clone(&board)))).await;
+    (board, format!("{url}/api/triage"))
+}
+
+async fn seen(url: &str) -> Value {
+    reqwest::get(url).await.unwrap().json().await.unwrap()
+}
+
+/// The number, the suggestion and whether it was corrected, of each issue.
+fn items(view: &Value) -> Vec<(u64, String, bool)> {
+    let items = view["items"].as_array().unwrap().iter();
+    let item = |i: &Value| {
+        let suggestion = i["suggestion"].as_str().unwrap().to_owned();
+        (
+            i["number"].as_u64().unwrap(),
+            suggestion,
+            i["corrected"] == true,
+        )
+    };
+    items.map(item).collect()
+}
+
+async fn say(url: &str, number: u64, answer: &str) -> StatusCode {
+    let body = json!({ "repo": "o/a", "number": number, "answer": answer });
+    let request = reqwest::Client::new()
+        .post(format!("{url}/answers"))
+        .json(&body);
+    request.send().await.unwrap().status()
+}
+
+#[tokio::test]
+async fn the_page_judges_an_issue_once() {
+    let requests = Requests::default();
+    let (board, url) = page(settings(Some(&requests)).await).await;
+    let view = seen(&url).await;
+    let expected = [(4, "implement".into(), false), (5, "ask".into(), false)];
+    assert_eq!(items(&view), expected);
+    assert_eq!(
+        (&view["unjudged"], &view["errors"]),
+        (&json!(0), &json!([]))
+    );
+    assert_eq!(view["set_aside"]["Assigned"], 1);
+    assert!(view["running"].is_null() && view["read_at"].is_string());
+    let sent = requests.lock().unwrap().len();
+    board.round().await;
+    assert_eq!(requests.lock().unwrap().len(), sent);
+}
+
+#[tokio::test]
+async fn the_page_keeps_what_the_person_says() {
+    let (_board, url) = page(settings(Some(&Requests::default())).await).await;
+    assert_eq!(say(&url, 4, "analyze").await, StatusCode::NO_CONTENT);
+    assert_eq!(say(&url, 5, "later").await, StatusCode::NO_CONTENT);
+    assert_eq!(say(&url, 99, "later").await, StatusCode::NOT_FOUND);
+    let view = seen(&url).await;
+    assert_eq!(items(&view), [(4, "analyze".into(), true)]);
+    assert_eq!(view["hidden"], 1);
+    let client = reqwest::Client::new();
+    let again = client.delete(format!("{url}/hidden")).send().await.unwrap();
+    assert_eq!(again.status(), StatusCode::NO_CONTENT);
+    assert_eq!(items(&seen(&url).await).len(), 2);
+    // What a form of another site could send.
+    let form = client.post(format!("{url}/look")).body("{\"again\":true}");
+    let status = form.send().await.unwrap().status();
+    assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+#[tokio::test]
+async fn the_page_works_without_the_model() {
+    let mut settings = settings(Some(&Requests::default())).await;
+    settings.model.as_mut().unwrap().key_env = Some("AUAUAH_NO_SUCH_KEY".into());
+    let (_board, url) = page(settings).await;
+    let view = seen(&url).await;
+    assert_eq!(
+        (&view["unjudged"], &view["model"]),
+        (&json!(2), &Value::Null)
+    );
+    let error = view["errors"][0].as_str().unwrap();
+    assert!(error.contains("AUAUAH_NO_SUCH_KEY"));
+}
+
+#[tokio::test]
+async fn the_page_stops_at_the_limit_of_the_day() {
+    let requests = Requests::default();
+    let mut settings = settings(Some(&requests)).await;
+    settings.model.as_mut().unwrap().daily_limit = 1;
+    let (_board, url) = page(settings).await;
+    let view = seen(&url).await;
+    assert_eq!((items(&view).len(), &view["unjudged"]), (1, &json!(1)));
+    assert!(view["errors"][0].as_str().unwrap().contains("daily_limit"));
+}
+
+#[tokio::test]
+async fn the_page_says_when_a_project_could_not_be_read() {
+    let mut settings = settings(None).await;
+    settings.github.api = "http://127.0.0.1:1".into();
+    let (_board, url) = page(settings).await;
+    let view = seen(&url).await;
+    assert!(view["read_at"].is_null());
+    let error = view["errors"][0].as_str().unwrap();
+    assert!(error.starts_with("o/a: GitHub cannot be reached"));
+}
+
+#[tokio::test]
+async fn another_model_judges_again_only_when_asked() {
+    let requests = Requests::default();
+    let dir = tempfile::tempdir().unwrap();
+    let mut settings = settings(Some(&requests)).await;
+    settings.database = Some(dir.path().join("a.db"));
+    page(settings.clone()).await;
+    settings.model.as_mut().unwrap().name = "other".into();
+    let sent = requests.lock().unwrap().len();
+    let (board, url) = page(settings).await;
+    assert_eq!(seen(&url).await["outdated"], 2);
+    assert_eq!(requests.lock().unwrap().len(), sent);
+    board.look(true);
+    board.round().await;
+    assert_eq!(seen(&url).await["outdated"], 0);
 }

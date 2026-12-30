@@ -28,7 +28,8 @@
 #   # For GitHub Enterprise: https://github.example.com/api/v3
 #   api: https://api.github.com
 
-# The projects whose open issues `auauah triage` looks at.
+# The projects whose open issues get suggestions, on the page and from
+# `auauah triage`.
 # projects:
 #   - repo: amaru-oss/amaru-light
 #     # A sentence or two that help the model understand the issues.
@@ -51,7 +52,17 @@
 #   name: claude-haiku-5-5
 #   # The environment variable that holds the key, if the endpoint wants one.
 #   key_env: AUAUAH_MODEL_KEY
+#   # Issues that the page sends to it in a day at most.
+#   daily_limit: 200
 
 # Your own prompt, next to this file. `auauah prompt` prints the one in use, to
 # start from.
 # prompt: triage.md
+
+# Minutes between two looks at the issues for the page; 0 to look only when you
+# click "Look again". The model gets only new and changed issues.
+# triage_minutes: 60
+
+# Where the suggestions and your answers are kept: next to this file, with the
+# same name, unless you set it.
+# database: auauah.db
