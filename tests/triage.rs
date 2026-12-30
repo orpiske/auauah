@@ -60,6 +60,7 @@ async fn github() -> GitHubSettings {
         enabled: true,
         token: Some("t".into()),
         api: serve(app).await,
+        ..GitHubSettings::default()
     }
 }
 

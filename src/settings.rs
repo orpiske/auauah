@@ -56,6 +56,10 @@ pub struct ProjectSettings {
     /// Labels of issues to leave alone.
     #[serde(default = "skip")]
     pub skip: Vec<String>,
+    /// Days after which a pull request is stale here, in place of the
+    /// `stale_days` of `github`.
+    #[serde(default)]
+    pub stale_days: Option<u32>,
 }
 
 fn implement() -> String {
@@ -79,6 +83,7 @@ impl ProjectSettings {
             implement: implement(),
             analyze: analyze(),
             skip: skip(),
+            stale_days: None,
         }
     }
 }
@@ -125,6 +130,8 @@ pub struct GitHubSettings {
     pub token: Option<String>,
     /// Where the API is.
     pub api: String,
+    /// Days without activity after which a pull request is stale.
+    pub stale_days: u32,
 }
 
 impl Default for GitHubSettings {
@@ -133,6 +140,7 @@ impl Default for GitHubSettings {
             enabled: true,
             token: None,
             api: "https://api.github.com".into(),
+            stale_days: 14,
         }
     }
 }

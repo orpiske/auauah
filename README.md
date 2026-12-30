@@ -37,6 +37,19 @@ its name: it must be you, not a bot. If it is a bot's, set `github.token` in
 `auauah.yaml`. GitHub gives notifications only to a classic token with the
 `notifications` or `repo` scope.
 
+**Your move** has the pull requests that wait for you, with what is left to do:
+your own with a conflict, a failing check, a review that asks for changes, an
+unanswered review comment, or an approval that lets you merge it; and those of
+others that ask for your review, or that got a push after you asked for changes.
+Comments made before the last push count as answered. Auauah looks every 5
+minutes.
+
+**Going stale** has the pull requests with no activity for 14 days
+(`github.stale_days`): your own, those in your repositories, and those of the
+`projects` in `auauah.yaml`, each of which can set its own `stale_days`. The
+updates of Dependabot and Renovate are one line for each repository. Auauah
+looks once an hour.
+
 ## Suggestions for open issues
 
 Auauah looks at the open issues of your projects and suggests what to do with
@@ -108,6 +121,8 @@ reload, start `auauah`, then `npm run dev` in `web/`.
 - `src/amaru_bot.rs` runs `amaru-bot`; `src/client.rs` reads one bot's API.
 - `src/fleet.rs` keeps the last answer of every bot in memory.
 - `src/github.rs` reads your GitHub.
+- `src/pulls.rs` finds the pull requests that wait for you and the stale ones;
+  `src/pulls/facts.rs` decides what is left to do.
 - `src/triage/` makes the suggestions for open issues; `prompts/triage.md` is
   the built-in prompt.
 - `src/attention.rs` decides what waits for you.

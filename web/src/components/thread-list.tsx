@@ -5,7 +5,7 @@ import { reasonLabel, relative } from '@/lib/format'
 import type { ListId } from '@/lib/summary'
 
 /** The lists that have only links to GitHub. */
-type GitHubList = Exclude<ListId, 'attention' | 'work'>
+type GitHubList = Exclude<ListId, 'attention' | 'your_move' | 'work' | 'stale'>
 
 const TITLES: Record<GitHubList, string> = {
   reviews: 'Reviews asked of you',
@@ -13,6 +13,8 @@ const TITLES: Record<GitHubList, string> = {
   pulls: 'Your open pull requests',
   notifications: 'Other notifications',
 }
+
+export const isGitHubList = (id: ListId | null): id is GitHubList => id !== null && id in TITLES
 
 /** One of the lists read from GitHub. */
 export function ThreadList({

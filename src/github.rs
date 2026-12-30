@@ -170,8 +170,8 @@ impl GitHub {
         };
         let (user, reviews, pulls, notifications) = tokio::join!(
             self.get::<User>(&token, "/user", &[]),
-            self.search(&token, "review-requested:@me"),
-            self.search(&token, "author:@me"),
+            self.search(&token, "review-requested:@me", "desc"),
+            self.search(&token, "author:@me", "desc"),
             self.notifications(&token),
         );
         let mut state = self.lock();
@@ -211,11 +211,18 @@ impl GitHub {
         Ok(token)
     }
 
-    /// The open pull requests that `filter` finds, the last updated first.
-    async fn search(&self, token: &str, filter: &str) -> Result<Vec<Thread>> {
+    /// The open pull requests that `filter` finds, by their last update: `desc`
+    /// for the newest first, `asc` for the oldest.
+    pub(crate) async fn search(
+        &self,
+        token: &str,
+        filter: &str,
+        order: &str,
+    ) -> Result<Vec<Thread>> {
         let query = [
             ("q", format!("is:open is:pr archived:false {filter}")),
             ("sort", "updated".to_owned()),
+            ("order", order.to_owned()),
             ("per_page", FOUND.to_string()),
         ];
         let (search, _) = self.get::<Search>(token, "/search/issues", &query).await?;

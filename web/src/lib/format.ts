@@ -10,6 +10,12 @@ export function relative(iso: string | null, now: number = Date.now()): string {
   return `${Math.floor(seconds / 86_400)} d ago`
 }
 
+/** "41 days" since a time in the past. */
+export function days(iso: string, now: number = Date.now()): string {
+  const count = Math.floor((now - new Date(iso).getTime()) / 86_400_000)
+  return `${count} day${count === 1 ? '' : 's'}`
+}
+
 /** AWAITING_REVIEW as "Awaiting review". */
 export function stateLabel(state: string): string {
   const words = state.toLowerCase().replaceAll('_', ' ')
