@@ -59,13 +59,20 @@ async function send(method: 'POST' | 'DELETE', path: string, body?: unknown): Pr
     headers: { 'content-type': 'application/json' },
     body: body === undefined ? null : JSON.stringify(body),
   })
-  if (!response.ok) throw new Error(`Auauah answered ${response.status}`)
+  if (!response.ok) {
+    const problem = await response.text()
+    throw new Error(problem || `Auauah answered ${response.status}`)
+  }
 }
 
 export const look = (again: boolean) => send('POST', 'look', { again })
 export const showHidden = () => send('DELETE', 'hidden')
 export const answer = ({ repo, number }: Item, said: Answer) =>
   send('POST', 'answers', { repo, number, answer: said })
+
+/** Add the label of the suggestion to the issue on GitHub. */
+export const apply = ({ repo, number, suggestion }: Item) =>
+  send('POST', 'labels', { repo, number, suggestion })
 
 export const SUGGESTIONS: Record<Suggestion, string> = {
   implement: 'Ready to implement',
@@ -98,7 +105,8 @@ export function groups(items: Item[], projects: Project[]): Group[] {
     .filter((group) => group.items.length > 0)
 }
 
-function labelFor(suggestion: Suggestion, repo: string, projects: Project[]): string | null {
+/** The label that gives the issue to a bot, if the suggestion has one. */
+export function labelFor(suggestion: Suggestion, repo: string, projects: Project[]): string | null {
   const project = projects.find((p) => p.repo === repo)
   if (!project || suggestion === 'ask' || suggestion === 'person') return null
   return project[suggestion]

@@ -2,7 +2,7 @@
 
 use crate::{
     fleet::{Fleet, FleetView},
-    triage::{Answer, Board, BoardView},
+    triage::{Answer, Board, BoardView, Suggestion},
 };
 use axum::{
     Json, Router,
@@ -32,6 +32,7 @@ pub fn router(fleet: Arc<Fleet>, board: Option<Arc<Board>>) -> Router {
         .route("/", get(suggestions))
         .route("/look", post(look))
         .route("/answers", post(answer))
+        .route("/labels", post(apply))
         .route("/hidden", delete(show_again))
         .with_state(board);
     Router::new()
@@ -60,6 +61,14 @@ struct Said {
     answer: Answer,
 }
 
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Agreed {
+    repo: String,
+    number: u64,
+    suggestion: Suggestion,
+}
+
 async fn suggestions(State(board): BoardState) -> Result<Json<Option<BoardView>>, Failed> {
     Ok(Json(board.map(|b| b.view()).transpose()?))
 }
@@ -80,12 +89,20 @@ async fn answer(State(board): BoardState, Json(said): Json<Said>) -> Result<Stat
     })
 }
 
+async fn apply(State(board): BoardState, Json(it): Json<Agreed>) -> Result<StatusCode, Failed> {
+    let Some(board) = board else {
+        return Ok(StatusCode::NOT_FOUND);
+    };
+    board.apply(&it.repo, it.number, it.suggestion).await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn show_again(State(board): BoardState) -> Result<StatusCode, Failed> {
     board.map(|b| b.show_again()).transpose()?;
     Ok(StatusCode::NO_CONTENT)
 }
 
-/// An error on Auauah's side, such as a full disk.
+/// What went wrong, such as a full disk or a refusal by GitHub.
 struct Failed(anyhow::Error);
 
 impl From<anyhow::Error> for Failed {

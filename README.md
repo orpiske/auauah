@@ -5,7 +5,8 @@ bots on a machine. It shows what waits for you in any of them (questions,
 approvals, blocked tickets, pull requests to review, agents to sign in) and
 how each bot is doing.
 
-The page changes nothing at the bots or on GitHub: a click opens the bot, or
+The page changes nothing at the bots, and on GitHub only what you click **Apply**
+for: it adds a label to an issue. Any other click opens the bot, or
 the pull request, where you act. The bots keep all their own state, and work
 the same when Auauah is not running.
 
@@ -54,7 +55,7 @@ looks once an hour.
 
 Auauah looks at the open issues of your projects and suggests what to do with
 each: give it to a bot, ask a bot for an analysis, ask the reporter, or leave it
-to a person. It changes nothing on GitHub: you add the label.
+to a person. It adds a label on GitHub only when you click **Apply**.
 
 List your `projects` in `auauah.yaml`, with the labels they use, and the
 `model` that judges: [auauah.example.yaml](auauah.example.yaml) shows both.
@@ -69,9 +70,13 @@ settings, for projects that need another one.
 
 ### On the page
 
-The card **Work to hand out** opens the list. **Not now** hides an issue until
-it changes. **Wrong** moves it to the suggestion you choose, and Auauah keeps
-both.
+The card **Work to hand out** opens the list. **Apply** adds the label of the
+suggestion to the issue, which gives it to your bot. The account of
+[Your GitHub](#your-github) needs write access to the repository, and the label
+must exist there.
+
+**Not now** hides an issue until it changes. **Wrong** moves it to the suggestion
+you choose, and Auauah keeps both.
 
 Auauah reads the issues when it starts and then every hour (`triage_minutes`),
 or when you click **Look again**. The model gets only new and changed issues,

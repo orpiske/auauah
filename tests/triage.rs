@@ -42,7 +42,19 @@ fn issue(number: u64, more: &Value) -> Value {
     issue
 }
 
-/// A repository with issues for each case. It only answers reads.
+/// The labels of the repository. Only one issue takes them.
+fn labels() -> Router {
+    let add = async |Json(body): Json<Value>| {
+        assert_eq!(body, json!({ "labels": ["needs-implementation"] }));
+        Json(json!([]))
+    };
+    let label = async || Json(json!({ "name": "needs-implementation" }));
+    Router::new()
+        .route("/repos/o/a/labels/needs-implementation", get(label))
+        .route("/repos/o/a/issues/4/labels", post(add))
+}
+
+/// A repository with issues for each case.
 async fn github() -> GitHubSettings {
     let open = json!([
         issue(9, &json!({ "body": "Fixes #1", "pull_request": {} })),
@@ -56,6 +68,7 @@ async fn github() -> GitHubSettings {
     let app = Router::new()
         .route("/repos/o/a/issues", get(async || Json(open)))
         .route("/repos/o/a/issues/5/comments", get(async || Json(comments)));
+    let app = app.merge(labels());
     GitHubSettings {
         enabled: true,
         token: Some("t".into()),
@@ -277,6 +290,38 @@ async fn the_page_keeps_what_the_person_says() {
     let form = client.post(format!("{url}/look")).body("{\"again\":true}");
     let status = form.send().await.unwrap().status();
     assert_eq!(status, StatusCode::UNSUPPORTED_MEDIA_TYPE);
+}
+
+async fn apply(url: &str, number: u64, suggestion: &str) -> (StatusCode, String) {
+    let body = json!({ "repo": "o/a", "number": number, "suggestion": suggestion });
+    let request = reqwest::Client::new().post(format!("{url}/labels"));
+    let response = request.json(&body).send().await.unwrap();
+    (response.status(), response.text().await.unwrap())
+}
+
+#[tokio::test]
+async fn the_page_adds_the_label_of_a_suggestion() {
+    let (_board, url) = page(settings(Some(&Requests::default())).await).await;
+    // Not what the page shows, and a suggestion that has no label.
+    let (_, stale) = apply(&url, 4, "analyze").await;
+    assert!(stale.contains("not the same any more"), "{stale}");
+    let (_, none) = apply(&url, 5, "ask").await;
+    assert!(none.contains("has no label"), "{none}");
+    assert_eq!(apply(&url, 4, "implement").await.0, StatusCode::NO_CONTENT);
+    let view = seen(&url).await;
+    assert_eq!(items(&view), [(5, "ask".into(), false)]);
+    assert_eq!(view["set_aside"]["Has the label `needs-implementation`"], 1);
+}
+
+#[tokio::test]
+async fn the_page_does_not_create_a_label() {
+    let (_board, url) = page(settings(Some(&Requests::default())).await).await;
+    say(&url, 4, "analyze").await;
+    let (status, problem) = apply(&url, 4, "analyze").await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    let expected = "cannot find the label needs-analysis in o/a: GitHub answered 404";
+    assert!(problem.starts_with(expected), "{problem}");
+    assert_eq!(items(&seen(&url).await).len(), 2);
 }
 
 #[tokio::test]

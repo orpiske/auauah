@@ -15,7 +15,7 @@ use crate::{
     github::GitHub,
     settings::{ProjectSettings, Settings},
 };
-use anyhow::{Context, Result};
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, Utc};
 use futures::{StreamExt, stream};
 use serde::Serialize;
@@ -291,7 +291,7 @@ impl Board {
     ) -> Result<()> {
         let limit = model.daily_limit();
         if !self.store.spend(limit)? {
-            anyhow::bail!("the limit of {limit} issues a day is reached (model.daily_limit)");
+            bail!("the limit of {limit} issues a day is reached (model.daily_limit)");
         }
         let judged = Judged {
             verdict: model.judge(project, &issue).await?,
@@ -311,6 +311,47 @@ impl Board {
         };
         self.store.answer(repo, number, judged, answer)?;
         Ok(true)
+    }
+
+    /// Add the label of the suggestion for an issue on GitHub. `suggestion` is
+    /// what the person saw: another one since then is an error.
+    pub async fn apply(&self, repo: &str, number: u64, suggestion: Suggestion) -> Result<()> {
+        let project = self.settings.projects.iter().find(|p| p.repo == repo);
+        let project = project.context("this project is not in the settings")?;
+        let items = self.view()?.items;
+        let mut items = items.iter();
+        items
+            .find(|i| i.repo == repo && i.number == number && i.suggestion == suggestion)
+            .context("the suggestion is not the same any more")?;
+        let label = match suggestion {
+            Suggestion::Implement => &project.implement,
+            Suggestion::Analyze => &project.analyze,
+            Suggestion::Ask | Suggestion::Person => bail!("this suggestion has no label"),
+        };
+        if self.has_label(repo, number, label) {
+            bail!("the issue already has the label {label}");
+        }
+        self.github.add_label(repo, number, label).await?;
+        self.set_aside(repo, number, label);
+        // The person agrees: a record of how good the suggestions are.
+        self.answer(repo, number, Answer::Said(suggestion))?;
+        Ok(())
+    }
+
+    fn has_label(&self, repo: &str, number: u64, label: &str) -> bool {
+        let state = self.lock();
+        let issues = state.projects.get(repo).map(|read| &read.issues);
+        let issue = issues.and_then(|all| all.iter().find(|i| i.number == number));
+        issue.is_some_and(|i| i.has_label(label))
+    }
+
+    /// Take an issue off the list, as the next round will.
+    fn set_aside(&self, repo: &str, number: u64, label: &str) {
+        if let Some(read) = self.lock().projects.get_mut(repo) {
+            read.issues.retain(|i| i.number != number);
+            let rule = format!("Has the label `{label}`");
+            *read.set_aside.entry(rule).or_default() += 1;
+        }
     }
 
     /// Show again what was hidden.

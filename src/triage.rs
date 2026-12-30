@@ -18,6 +18,7 @@ use anyhow::{Context, Result};
 pub use board::{Board, BoardView};
 use futures::{StreamExt, TryStreamExt, stream};
 use issues::Issue;
+pub use model::Suggestion;
 use model::{Model, Verdict};
 use rules::{Known, SetAside};
 pub use store::Answer;
