@@ -1,6 +1,11 @@
-use anyhow::{Context, Result};
-use auauah::{fleet::Fleet, settings::Settings, web};
-use clap::Parser;
+use anyhow::{Context, Result, bail};
+use auauah::{
+    fleet::Fleet,
+    settings::Settings,
+    triage::{Scope, Triager},
+    web,
+};
+use clap::{Parser, Subcommand};
 use std::{path::PathBuf, sync::Arc};
 
 /// One page for all the Amaru Light bots on a machine.
@@ -9,8 +14,29 @@ use std::{path::PathBuf, sync::Arc};
 struct Cli {
     /// The settings file. Without it: auauah.yaml here, else
     /// ~/.config/auauah/auauah.yaml, if there is one.
-    #[arg(short, long)]
+    #[arg(short, long, global = true)]
     config: Option<PathBuf>,
+    #[command(subcommand)]
+    command: Option<Command>,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// Suggest what to do with the open issues of your projects. It prints a
+    /// report in Markdown and changes nothing on GitHub.
+    Triage {
+        /// Projects as owner/name; without any, those of the settings.
+        repos: Vec<String>,
+        /// Issues of each project to send to the model at most, the newest
+        /// first.
+        #[arg(long, default_value_t = 40)]
+        limit: usize,
+        /// Look only at this issue. Can be given several times.
+        #[arg(long = "issue", value_name = "NUMBER")]
+        only: Vec<u64>,
+    },
+    /// Print the prompt for the model, to start your own from.
+    Prompt,
 }
 
 /// The settings file to read when none is named.
@@ -29,6 +55,47 @@ async fn main() -> Result<()> {
         Some(path) => Settings::load(path, true)?,
         None => Settings::load(&default_config(), false)?,
     };
+    match cli.command {
+        None => serve(settings).await,
+        Some(Command::Triage { repos, limit, only }) => {
+            triage(settings, &repos, &Scope { limit, only }).await
+        }
+        Some(Command::Prompt) => {
+            print!("{}", settings.prompt_text()?);
+            Ok(())
+        }
+    }
+}
+
+/// Print the report of each project.
+async fn triage(settings: Settings, repos: &[String], scope: &Scope) -> Result<()> {
+    let projects = if repos.is_empty() {
+        settings.projects.clone()
+    } else {
+        let named = repos.iter().map(|repo| settings.project(repo));
+        named.collect::<Result<_>>()?
+    };
+    if projects.is_empty() {
+        bail!("no projects: list them in the settings, or name one: auauah triage owner/name");
+    }
+    let triager = Triager::new(settings).await?;
+    let mut failed = 0;
+    for project in &projects {
+        match triager.report(project, scope).await {
+            Ok(report) => println!("{report}"),
+            Err(e) => {
+                eprintln!("Cannot look at {e:#}");
+                failed += 1;
+            }
+        }
+    }
+    if failed > 0 {
+        bail!("{failed} of {} projects could not be read", projects.len());
+    }
+    Ok(())
+}
+
+async fn serve(settings: Settings) -> Result<()> {
     let listen = settings.listen;
     let fleet = Fleet::new(settings)?;
     let listener = tokio::net::TcpListener::bind(listen)

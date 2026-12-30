@@ -27,3 +27,31 @@
 #   token: ghp_...
 #   # For GitHub Enterprise: https://github.example.com/api/v3
 #   api: https://api.github.com
+
+# The projects whose open issues `auauah triage` looks at.
+# projects:
+#   - repo: amaru-oss/amaru-light
+#     # A sentence or two that help the model understand the issues.
+#     about: A daemon that lets coding agents work on GitHub issues.
+#     # The labels that give an issue to a bot, for the work or for an analysis.
+#     implement: amaru
+#     analyze: amaru:analysis
+#     # Labels of issues to leave alone.
+#     skip: [epic, needs-human, "amaru:hold", "amaru:blocked", "amaru:working"]
+#   # These are the default labels: needs-implementation, needs-analysis and epic.
+#   - repo: wanaku-ai/wanaku
+#   - repo: apache/camel
+
+# The model that judges the issues, behind any OpenAI-compatible endpoint. It
+# gets the text of the issues of all the projects above. Without it, only the
+# rules run and nothing is sent.
+# model:
+#   # The address before /chat/completions.
+#   url: https://api.anthropic.com/v1
+#   name: claude-haiku-5-5
+#   # The environment variable that holds the key, if the endpoint wants one.
+#   key_env: AUAUAH_MODEL_KEY
+
+# Your own prompt, next to this file. `auauah prompt` prints the one in use, to
+# start from.
+# prompt: triage.md
