@@ -4,7 +4,7 @@
 use crate::settings::GitHubSettings;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
-use reqwest::{StatusCode, header::HeaderMap};
+use reqwest::{RequestBuilder, Response, StatusCode, header::HeaderMap};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
@@ -260,28 +260,27 @@ impl GitHub {
     ) -> Result<(T, HeaderMap)> {
         let api = self.settings.api.trim_end_matches('/');
         let request = self.http.get(format!("{api}{path}")).query(query);
-        let request = request
-            .bearer_auth(token)
-            .header("accept", "application/vnd.github+json");
-        let response = request.send().await.map_err(|e| {
-            if e.is_timeout() {
-                anyhow!("GitHub did not answer in time")
-            } else {
-                anyhow!("GitHub cannot be reached")
-            }
-        })?;
-        let status = response.status();
-        if !status.is_success() {
-            let problem: Problem = response.json().await.unwrap_or_default();
-            bail!(
-                "GitHub answered {status}: {}{}",
-                problem.message.trim_end_matches('.'),
-                hint(status, path)
-            );
-        }
+        let response = Box::pin(send(request, token, path)).await?;
         let headers = response.headers().clone();
         let answer = response.json().await.map_err(reqwest::Error::without_url);
         Ok((answer.context("cannot read GitHub's answer")?, headers))
+    }
+
+    /// Add `label` to an issue. A label that the repository does not have is
+    /// an error: GitHub would create it.
+    pub(crate) async fn add_label(&self, repo: &str, number: u64, label: &str) -> Result<()> {
+        let token = self.token().await?;
+        let found = format!("/repos/{repo}/labels/{}", segment(label));
+        self.get::<serde_json::Value>(&token, &found, &[])
+            .await
+            .with_context(|| format!("cannot find the label {label} in {repo}"))?;
+        let api = self.settings.api.trim_end_matches('/');
+        let path = format!("/repos/{repo}/issues/{number}/labels");
+        let request = self.http.post(format!("{api}{path}"));
+        let request = request.json(&serde_json::json!({ "labels": [label] }));
+        let sent = send(request, &token, &path).await;
+        sent.with_context(|| format!("cannot add the label {label}"))?;
+        Ok(())
     }
 
     /// What to show, given the bots' tickets.
@@ -452,6 +451,36 @@ fn comment(subject: &Subject) -> String {
     let url = subject.latest_comment_url.as_deref().unwrap_or_default();
     url.split_once("/issues/comments/")
         .map_or_else(String::new, |(_, id)| format!("#issuecomment-{id}"))
+}
+
+/// Send `request` for `path`; an answer that is not a success is an error.
+async fn send(request: RequestBuilder, token: &str, path: &str) -> Result<Response> {
+    let request = request
+        .bearer_auth(token)
+        .header("accept", "application/vnd.github+json");
+    let response = request.send().await.map_err(|e| {
+        if e.is_timeout() {
+            anyhow!("GitHub did not answer in time")
+        } else {
+            anyhow!("GitHub cannot be reached")
+        }
+    })?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(response);
+    }
+    let problem: Problem = response.json().await.unwrap_or_default();
+    bail!(
+        "GitHub answered {status}: {}{}",
+        problem.message.trim_end_matches('.'),
+        hint(status, path)
+    );
+}
+
+/// `name` as one segment of a path. The client encodes the rest.
+fn segment(name: &str) -> String {
+    let encoded = name.replace('%', "%25").replace('/', "%2F");
+    encoded.replace('?', "%3F").replace('#', "%23")
 }
 
 #[cfg(test)]

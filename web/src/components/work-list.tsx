@@ -6,7 +6,9 @@ import { copy } from '@/lib/copy'
 import { relative } from '@/lib/format'
 import {
   answer,
+  apply,
   groups,
+  labelFor,
   look,
   setAside,
   shortName,
@@ -151,6 +153,9 @@ function useChange<T>(change: (value: T) => Promise<void>) {
 function Row({ item, projects }: { item: Item; projects: Project[] }) {
   const [wrong, setWrong] = useState(false)
   const say = useChange((said: Answer) => answer(item, said))
+  const add = useChange(() => apply(item))
+  const label = labelFor(item.suggestion, item.repo, projects)
+  const busy = say.isPending || add.isPending
   const facts = [
     `${shortName(item.repo, projects)} #${item.number}`,
     !item.corrected && SURE[item.confidence],
@@ -182,20 +187,31 @@ function Row({ item, projects }: { item: Item; projects: Project[] }) {
         </div>
         <div className="flex shrink-0 flex-wrap gap-2">
           {item.suggestion === 'ask' && item.missing.length > 0 && <Copy lines={item.missing} />}
-          <Small onClick={() => say.mutate('later')} disabled={say.isPending}>
+          {label && (
+            <Small
+              primary
+              title={`Add the label ${label} on GitHub`}
+              onClick={() => add.mutate(undefined)}
+              disabled={busy}
+            >
+              {add.isPending ? 'Adding…' : 'Apply'}
+            </Small>
+          )}
+          <Small onClick={() => say.mutate('later')} disabled={busy}>
             Not now
           </Small>
-          <Small onClick={() => setWrong(!wrong)} expanded={wrong}>
+          <Small onClick={() => setWrong(!wrong)} disabled={busy} expanded={wrong}>
             Wrong
           </Small>
         </div>
       </div>
       {wrong && (
-        <Correct
-          current={item.suggestion}
-          disabled={say.isPending}
-          onPick={(said) => say.mutate(said)}
-        />
+        <Correct current={item.suggestion} disabled={busy} onPick={(said) => say.mutate(said)} />
+      )}
+      {add.isError && (
+        <p role="alert" className="mt-2 text-body-sm text-destructive">
+          The label was not added: {add.error.message}.
+        </p>
       )}
       {say.isError && (
         <p role="alert" className="mt-2 text-body-sm text-destructive">
@@ -247,11 +263,15 @@ function Small({
   onClick,
   disabled,
   expanded,
+  primary,
+  title,
 }: {
   children: ReactNode
   onClick: () => void
   disabled?: boolean
   expanded?: boolean
+  primary?: boolean
+  title?: string
 }) {
   return (
     <button
@@ -259,10 +279,12 @@ function Small({
       onClick={onClick}
       disabled={disabled}
       aria-expanded={expanded}
+      title={title}
       className={cn(
         'cursor-pointer rounded-md border border-border px-2.5 py-1 text-label font-normal hover:border-primary disabled:cursor-default disabled:opacity-50',
         FOCUS,
         expanded && 'border-primary',
+        primary && 'border-primary bg-primary text-primary-foreground hover:bg-primary/90',
       )}
     >
       {children}
