@@ -1,10 +1,10 @@
 import { useQuery } from '@tanstack/react-query'
-import { useState, type ReactNode } from 'react'
+import { useCallback, useEffect, useState, type ReactNode } from 'react'
 import { FleetTable } from '@/components/fleet-table'
 import { NeedsYou } from '@/components/needs-you'
 import { GoingStale, YourMove } from '@/components/pull-list'
 import { isGitHubList, ThreadList } from '@/components/thread-list'
-import { Tiles } from '@/components/tiles'
+import { cardId, Tiles } from '@/components/tiles'
 import { WorkList } from '@/components/work-list'
 import { Skeleton } from '@/components/ui/skeleton'
 import { fleetQuery, type Fleet } from '@/lib/fleet'
@@ -42,7 +42,15 @@ function Dashboard({ fleet }: { fleet: Fleet }) {
   const { data: board } = useQuery(boardQuery)
   const { github, pulls } = fleet
   const cards = tiles(fleet, board ? workTile(board) : null)
-  const close = () => setOpen(null)
+  const close = useCallback(() => {
+    if (open) document.getElementById(cardId(open))?.focus()
+    setOpen(null)
+  }, [open])
+  useEffect(() => {
+    const onKey = (event: KeyboardEvent) => event.key === 'Escape' && close()
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [close])
   return (
     <>
       <Tiles tiles={cards} open={open} onToggle={(id) => setOpen(id === open ? null : id)} />

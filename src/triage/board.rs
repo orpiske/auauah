@@ -354,6 +354,11 @@ impl Board {
         }
     }
 
+    /// Take back the last answer about an issue.
+    pub fn undo(&self, repo: &str, number: u64) -> Result<()> {
+        self.store.undo(repo, number)
+    }
+
     /// Show again what was hidden.
     pub fn show_again(&self) -> Result<()> {
         self.store.show_again()

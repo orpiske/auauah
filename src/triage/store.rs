@@ -166,6 +166,16 @@ impl Store {
         Ok(())
     }
 
+    /// Forget the last answer for an issue; the one before counts again.
+    pub fn undo(&self, repo: &str, number: u64) -> Result<()> {
+        self.lock().execute(
+            "DELETE FROM answers WHERE id =
+             (SELECT max(id) FROM answers WHERE repo = ?1 AND number = ?2)",
+            params![repo, number],
+        )?;
+        Ok(())
+    }
+
     /// Show again what was hidden. The answers stay, as a record of how good
     /// the suggestions are, but count for no content any more.
     pub fn show_again(&self) -> Result<()> {
@@ -255,6 +265,9 @@ mod tests {
         store.show_again().unwrap();
         let answers = store.answers("o/a").unwrap();
         assert!(answers.values().all(|given| given.content.is_empty()));
+        store.undo("o/a", 1).unwrap();
+        let before = store.answers("o/a").unwrap()[&1].answer;
+        assert_eq!(before, Answer::Said(Suggestion::Ask));
     }
 
     #[test]

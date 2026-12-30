@@ -283,6 +283,10 @@ async fn the_page_keeps_what_the_person_says() {
     assert_eq!(items(&view), [(4, "analyze".into(), true)]);
     assert_eq!(view["hidden"], 1);
     let client = reqwest::Client::new();
+    let undo = client.delete(format!("{url}/answers"));
+    let undo = undo.json(&json!({ "repo": "o/a", "number": 4 }));
+    assert_eq!(undo.send().await.unwrap().status(), StatusCode::NO_CONTENT);
+    assert_eq!(items(&seen(&url).await), [(4, "implement".into(), false)]);
     let again = client.delete(format!("{url}/hidden")).send().await.unwrap();
     assert_eq!(again.status(), StatusCode::NO_CONTENT);
     assert_eq!(items(&seen(&url).await).len(), 2);

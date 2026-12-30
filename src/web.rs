@@ -31,7 +31,7 @@ pub fn router(fleet: Arc<Fleet>, board: Option<Arc<Board>>) -> Router {
     let suggestions = Router::new()
         .route("/", get(suggestions))
         .route("/look", post(look))
-        .route("/answers", post(answer))
+        .route("/answers", post(answer).delete(undo))
         .route("/labels", post(apply))
         .route("/hidden", delete(show_again))
         .with_state(board);
@@ -61,6 +61,14 @@ struct Said {
     answer: Answer,
 }
 
+/// The issue whose last answer the person takes back.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Taken {
+    repo: String,
+    number: u64,
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Agreed {
@@ -87,6 +95,11 @@ async fn answer(State(board): BoardState, Json(said): Json<Said>) -> Result<Stat
         Some(true) => StatusCode::NO_CONTENT,
         _ => StatusCode::NOT_FOUND,
     })
+}
+
+async fn undo(State(board): BoardState, Json(it): Json<Taken>) -> Result<StatusCode, Failed> {
+    board.map(|b| b.undo(&it.repo, it.number)).transpose()?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn apply(State(board): BoardState, Json(it): Json<Agreed>) -> Result<StatusCode, Failed> {

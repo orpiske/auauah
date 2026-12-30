@@ -1,6 +1,8 @@
 import type { ListId, Tile } from '@/lib/summary'
 import { cn } from '@/lib/utils'
 
+export const cardId = (id: ListId) => `card-${id}`
+
 /** The row of numbers. The open one is pressed; a click on it closes its list. */
 export function Tiles({
   tiles,
@@ -22,6 +24,7 @@ export function Tiles({
       {tiles.map((tile) => (
         <button
           key={tile.id}
+          id={cardId(tile.id)}
           type="button"
           aria-expanded={open === tile.id}
           onClick={() => onToggle(tile.id)}
