@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import { groups, setAside, shortName, workTile, type Board, type Item } from './triage'
+import { groups, labelFor, setAside, shortName, workTile, type Board, type Item } from './triage'
 
 const item = (repo: string, suggestion: Item['suggestion']): Item => ({
   repo,
@@ -31,13 +31,15 @@ const board: Board = {
   outdated: 0,
 }
 
-test('issues are grouped by suggestion, with the labels of their projects', () => {
+test('issues are grouped by suggestion', () => {
   const items = [item('o/a', 'ask'), item('o/a', 'implement'), item('o/b', 'implement')]
-  const found = groups(items, projects).map((g) => [g.suggestion, g.items.length, g.labels])
-  expect(found).toEqual([
-    ['implement', 2, ['amaru', 'needs-implementation']],
-    ['ask', 1, []],
+  const found = groups(items.map((i) => ({ item: i, done: null })))
+  expect(found.map((g) => [g.suggestion, g.list.length])).toEqual([
+    ['implement', 2],
+    ['ask', 1],
   ])
+  expect(labelFor('analyze', 'o/a', projects)).toBe('amaru:analysis')
+  expect(labelFor('ask', 'o/a', projects)).toBeNull()
 })
 
 const seen = (change: Partial<Board>) => {

@@ -1,4 +1,5 @@
 import { queryOptions } from '@tanstack/react-query'
+import type { Entry } from './handled'
 import type { Tile } from './summary'
 
 export type Suggestion = 'implement' | 'analyze' | 'ask' | 'person'
@@ -70,6 +71,9 @@ export const showHidden = () => send('DELETE', 'hidden')
 export const answer = ({ repo, number }: Item, said: Answer) =>
   send('POST', 'answers', { repo, number, answer: said })
 
+/** Take back the last answer about an issue. */
+export const undo = ({ repo, number }: Item) => send('DELETE', 'answers', { repo, number })
+
 /** Add the label of the suggestion to the issue on GitHub. */
 export const apply = ({ repo, number, suggestion }: Item) =>
   send('POST', 'labels', { repo, number, suggestion })
@@ -89,20 +93,17 @@ export const SURE: Record<Item['confidence'], string> = {
 
 export interface Group {
   suggestion: Suggestion
-  items: Item[]
-  /** The labels to add, one unless the projects differ. */
-  labels: string[]
+  list: Entry[]
 }
 
 /** The issues by suggestion, without the empty groups. */
-export function groups(items: Item[], projects: Project[]): Group[] {
+export function groups(entries: Entry[]): Group[] {
   return (Object.keys(SUGGESTIONS) as Suggestion[])
-    .map((suggestion) => {
-      const found = items.filter((item) => item.suggestion === suggestion)
-      const labels = found.map((item) => labelFor(suggestion, item.repo, projects))
-      return { suggestion, items: found, labels: [...new Set(labels.filter((l) => l !== null))] }
-    })
-    .filter((group) => group.items.length > 0)
+    .map((suggestion) => ({
+      suggestion,
+      list: entries.filter(({ item }) => item.suggestion === suggestion),
+    }))
+    .filter((group) => group.list.length > 0)
 }
 
 /** The label that gives the issue to a bot, if the suggestion has one. */
