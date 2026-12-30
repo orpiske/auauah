@@ -2,7 +2,8 @@ import { useQuery } from '@tanstack/react-query'
 import { useState, type ReactNode } from 'react'
 import { FleetTable } from '@/components/fleet-table'
 import { NeedsYou } from '@/components/needs-you'
-import { ThreadList } from '@/components/thread-list'
+import { GoingStale, YourMove } from '@/components/pull-list'
+import { isGitHubList, ThreadList } from '@/components/thread-list'
 import { Tiles } from '@/components/tiles'
 import { WorkList } from '@/components/work-list'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -24,6 +25,9 @@ export function App() {
       {fleet?.github?.errors.map((error) => (
         <Notice key={error}>{error}</Notice>
       ))}
+      {fleet?.pulls?.errors.map((error) => (
+        <Notice key={error}>{error}</Notice>
+      ))}
       {fleet && (fleet.ready || fleet.bots.length > 0) ? (
         <Dashboard fleet={fleet} />
       ) : (
@@ -36,17 +40,17 @@ export function App() {
 function Dashboard({ fleet }: { fleet: Fleet }) {
   const [open, setOpen] = useState<ListId | null>(null)
   const { data: board } = useQuery(boardQuery)
-  const [first, ...others] = tiles(fleet)
-  const cards = [first, board && workTile(board), ...others].filter((tile) => !!tile)
+  const { github, pulls } = fleet
+  const cards = tiles(fleet, board ? workTile(board) : null)
   const close = () => setOpen(null)
   return (
     <>
       <Tiles tiles={cards} open={open} onToggle={(id) => setOpen(id === open ? null : id)} />
       {open === 'attention' && <NeedsYou items={fleet.attention} onClose={close} />}
       {open === 'work' && board && <WorkList board={board} onClose={close} />}
-      {open && open !== 'attention' && open !== 'work' && fleet.github && (
-        <ThreadList github={fleet.github} id={open} onClose={close} />
-      )}
+      {pulls && open === 'your_move' && <YourMove pulls={pulls} onClose={close} />}
+      {pulls && open === 'stale' && <GoingStale pulls={pulls} onClose={close} />}
+      {github && isGitHubList(open) && <ThreadList github={github} id={open} onClose={close} />}
       <FleetTable bots={fleet.bots} />
     </>
   )

@@ -1,7 +1,8 @@
-import type { Fleet, GitHub, Item, Kind, Thread } from './fleet'
-import { relative } from './format'
+import type { Fleet, GitHub, Item, Kind, Pull, Pulls, Thread } from './fleet'
+import { days, relative } from './format'
 
-export type ListId = 'attention' | 'work' | 'reviews' | 'messages' | 'pulls' | 'notifications'
+export type ListId =
+  'attention' | 'your_move' | 'work' | 'stale' | 'reviews' | 'messages' | 'pulls' | 'notifications'
 
 /** A card of the dashboard: a number, and the list behind it. */
 export interface Tile {
@@ -36,9 +37,10 @@ export function kinds(items: Item[]): string {
     .join(', ')
 }
 
-/** The cards, in order. Without GitHub, only what the bots wait for. */
-export function tiles(fleet: Fleet, now: number = Date.now()): Tile[] {
-  const { attention, github } = fleet
+/** The cards, in order. Without GitHub, only what the bots wait for. `work`
+ * goes with what there is to do. */
+export function tiles(fleet: Fleet, work: Tile | null = null, now: number = Date.now()): Tile[] {
+  const { attention, github, pulls } = fleet
   const own: Tile = {
     id: 'attention',
     label: 'Needs you',
@@ -46,7 +48,45 @@ export function tiles(fleet: Fleet, now: number = Date.now()): Tile[] {
     note: kinds(attention) || 'No bot waits for you',
     urgent: attention.length > 0,
   }
-  return github ? [own, ...githubTiles(github, now)] : [own]
+  const cards = [
+    own,
+    pulls && yourMoveTile(pulls),
+    work,
+    pulls && staleTile(pulls, now),
+    ...(github ? githubTiles(github, now) : []),
+  ]
+  return cards.filter((card) => card !== null)
+}
+
+const unread = ({ errors }: Pulls) => (errors.length > 0 ? 'Could not be read' : 'Reading GitHub')
+
+function yourMoveTile(pulls: Pulls): Tile {
+  const list = pulls.your_move
+  const count = (kind: Pull['kind']) => list?.filter((pull) => pull.kind === kind).length ?? 0
+  const [own, reviews] = [count('own'), count('review')]
+  const parts = [
+    own > 0 && `${own} yours`,
+    reviews > 0 && `${reviews} review${reviews > 1 ? 's' : ''}`,
+  ]
+  const note = parts.filter(Boolean).join(', ') || 'No pull request waits for you'
+  return {
+    id: 'your_move',
+    label: 'Your move',
+    count: list && list.length,
+    note: list ? note : unread(pulls),
+  }
+}
+
+function staleTile(pulls: Pulls, now: number): Tile {
+  const list = pulls.stale
+  const oldest = list?.[0]?.updated_at ?? null
+  const note = oldest ? `Oldest ${days(oldest, now)}` : 'Nothing is stale'
+  return {
+    id: 'stale',
+    label: 'Going stale',
+    count: list && list.length,
+    note: list ? note : unread(pulls),
+  }
 }
 
 function githubTiles(github: GitHub, now: number): Tile[] {

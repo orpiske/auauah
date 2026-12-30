@@ -68,6 +68,24 @@ export interface GitHub {
   more_notifications: boolean
 }
 
+/** A pull request, and what is left to do for it. */
+export interface Pull extends Thread {
+  kind: 'own' | 'review' | 'updates' | 'other'
+  what: string
+  /** Who has to act, when it is someone else and known. */
+  waits_for: string | null
+}
+
+/** A list is null until Auauah read it once. */
+export interface Pulls {
+  your_move: Pull[] | null
+  /** Your own pull requests that wait for others. */
+  waiting: number
+  stale: Pull[] | null
+  stale_days: number
+  errors: string[]
+}
+
 export interface Fleet {
   /** Whether Auauah has looked for bots at least once. */
   ready: boolean
@@ -76,6 +94,7 @@ export interface Fleet {
   bots: Bot[]
   /** Null when the settings turn it off. */
   github: GitHub | null
+  pulls: Pulls | null
 }
 
 export const fleetQuery = queryOptions({

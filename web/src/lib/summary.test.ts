@@ -1,5 +1,5 @@
 import { expect, test } from 'vitest'
-import type { Fleet, GitHub, Item, Kind, Thread } from './fleet'
+import type { Fleet, GitHub, Item, Kind, Pull, Pulls, Thread } from './fleet'
 import { kinds, tiles } from './summary'
 
 const item = (kind: Kind): Item => ({
@@ -35,12 +35,13 @@ const github: GitHub = {
   more_notifications: false,
 }
 
-const fleet = (attention: Item[], own: GitHub | null): Fleet => ({
+const fleet = (attention: Item[], own: GitHub | null, pulls: Pulls | null = null): Fleet => ({
   ready: true,
   discovery_error: null,
   attention,
   bots: [],
   github: own,
+  pulls,
 })
 
 test('what bots wait for is counted by kind', () => {
@@ -52,7 +53,7 @@ test('what bots wait for is counted by kind', () => {
 
 test('each card has the number of its list, or none when it was not read', () => {
   const now = Date.parse('2026-12-28T08:05:00Z')
-  const cards = tiles(fleet([], github), now).map((t) => [t.id, t.count, t.note])
+  const cards = tiles(fleet([], github), null, now).map((t) => [t.id, t.count, t.note])
   expect(cards).toEqual([
     ['attention', 0, 'No bot waits for you'],
     ['reviews', 1, '2 more with your bots'],
@@ -64,4 +65,27 @@ test('each card has the number of its list, or none when it was not read', () =>
 
 test('without GitHub there is one card', () => {
   expect(tiles(fleet([item('setup')], null)).map((t) => t.id)).toEqual(['attention'])
+})
+
+const pull = (kind: Pull['kind']): Pull => ({ ...thread(), kind, what: '', waits_for: null })
+
+test('the pull requests have two cards', () => {
+  const now = Date.parse('2026-12-30T08:00:00Z')
+  const pulls: Pulls = {
+    your_move: [pull('own'), pull('own'), pull('review')],
+    waiting: 0,
+    stale: [pull('other')],
+    stale_days: 14,
+    errors: [],
+  }
+  const cards = (lists: Pulls) =>
+    tiles(fleet([], null, lists), null, now).map((t) => [t.id, t.count, t.note])
+  expect(cards(pulls).slice(1)).toEqual([
+    ['your_move', 3, '2 yours, 1 review'],
+    ['stale', 1, 'Oldest 2 days'],
+  ])
+  expect(cards({ ...pulls, your_move: null, stale: [] }).slice(1)).toEqual([
+    ['your_move', null, 'Reading GitHub'],
+    ['stale', 0, 'Nothing is stale'],
+  ])
 })

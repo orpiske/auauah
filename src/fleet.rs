@@ -4,6 +4,7 @@ use crate::{
     amaru_bot, attention,
     client::{self, Reading, Refused},
     github::{self, GitHub, GitHubView, Taken},
+    pulls::{Pulls, PullsView},
     settings::Settings,
 };
 use anyhow::Result;
@@ -103,6 +104,8 @@ pub struct FleetView {
     pub bots: Vec<BotView>,
     /// `None` when the settings turn it off.
     pub github: Option<GitHubView>,
+    /// `None` too when the settings turn GitHub off.
+    pub pulls: Option<PullsView>,
 }
 
 #[derive(Debug)]
@@ -111,6 +114,7 @@ pub struct Fleet {
     http: reqwest::Client,
     state: Mutex<State>,
     github: Option<GitHub>,
+    pulls: Pulls,
 }
 
 impl Fleet {
@@ -131,6 +135,7 @@ impl Fleet {
         let github = settings.github.clone();
         let github = github.enabled.then(|| GitHub::new(github)).transpose()?;
         Ok(Arc::new(Self {
+            pulls: Pulls::new(&settings),
             github,
             http: client::http()?,
             state: Mutex::new(state),
@@ -153,7 +158,7 @@ impl Fleet {
         };
         let github = async {
             if let Some(github) = &self.github {
-                github.watch().await;
+                tokio::join!(github.watch(), self.pulls.watch(github));
             }
         };
         tokio::join!(bots, github);
@@ -162,7 +167,7 @@ impl Fleet {
     /// One read of GitHub.
     pub async fn refresh_github(&self) {
         if let Some(github) = &self.github {
-            github.refresh().await;
+            tokio::join!(github.refresh(), Box::pin(self.pulls.refresh(github)));
         }
     }
 
@@ -256,6 +261,7 @@ impl Fleet {
 
     pub fn view(&self) -> FleetView {
         let state = self.lock();
+        let taken = taken(&state.bots);
         FleetView {
             ready: state.looked.is_some(),
             discovery_error: state.discovery_error.clone(),
@@ -268,7 +274,8 @@ impl Fleet {
                 ))
             })),
             bots: state.bots.iter().map(|(n, b)| view(n, b)).collect(),
-            github: self.github.as_ref().map(|g| g.view(&taken(&state.bots))),
+            github: self.github.as_ref().map(|g| g.view(&taken)),
+            pulls: self.github.as_ref().map(|_| self.pulls.view(&taken)),
         }
     }
 }

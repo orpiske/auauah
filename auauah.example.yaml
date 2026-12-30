@@ -27,9 +27,11 @@
 #   token: ghp_...
 #   # For GitHub Enterprise: https://github.example.com/api/v3
 #   api: https://api.github.com
+#   # Days without activity after which a pull request is stale.
+#   stale_days: 14
 
 # The projects whose open issues get suggestions, on the page and from
-# `auauah triage`.
+# `auauah triage`, and whose stale pull requests the page lists.
 # projects:
 #   - repo: amaru-oss/amaru-light
 #     # A sentence or two that help the model understand the issues.
@@ -39,6 +41,8 @@
 #     analyze: amaru:analysis
 #     # Labels of issues to leave alone.
 #     skip: [epic, needs-human, "amaru:hold", "amaru:blocked", "amaru:working"]
+#     # In place of the stale_days of github.
+#     stale_days: 30
 #   # These are the default labels: needs-implementation, needs-analysis and epic.
 #   - repo: wanaku-ai/wanaku
 #   - repo: apache/camel
