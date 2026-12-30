@@ -8,7 +8,7 @@ import { cardId, Tiles } from '@/components/tiles'
 import { WorkList } from '@/components/work-list'
 import { Skeleton } from '@/components/ui/skeleton'
 import { fleetQuery, type Fleet } from '@/lib/fleet'
-import { goTo, usePlace, type Place } from '@/lib/place'
+import { goTo, NOWHERE, usePlace } from '@/lib/place'
 import { tiles } from '@/lib/summary'
 import { showInTab } from '@/lib/tab'
 import { boardQuery, workTile } from '@/lib/triage'
@@ -42,8 +42,6 @@ export function App() {
     </main>
   )
 }
-
-const NOWHERE: Place = { list: null, project: null }
 
 /** Show a list that opens below the cards of a narrow screen. */
 function reveal(list: HTMLElement | null) {
@@ -81,7 +79,7 @@ function Dashboard({ fleet }: { fleet: Fleet }) {
       <Tiles
         tiles={cards}
         open={open}
-        onToggle={(id) => (id === open ? goTo(NOWHERE) : goTo({ list: id, project: null }))}
+        onToggle={(id) => goTo({ ...NOWHERE, list: id === open ? null : id })}
       />
       {error && <Notice>The suggestions cannot be read: {error.message}.</Notice>}
       {list && (

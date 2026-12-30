@@ -43,6 +43,7 @@ its name: it must be you, not a bot. If it is a bot's, set `github.token` in
 your own with a conflict, a failing check, a review that asks for changes, an
 unanswered review comment, or an approval that lets you merge it; and those of
 others that ask for your review, or that got a push after you asked for changes.
+The list has a part for each: ready to merge, yours to fix, reviews.
 Comments made before the last push count as answered. Auauah looks every 5
 minutes.
 
@@ -71,7 +72,8 @@ settings, for projects that need another one.
 
 ### On the page
 
-The card **Work to hand out** opens the list. The green button adds
+The card **Work to hand out** opens the list. The buttons at its top limit it to
+a project or to one suggestion. The green button adds
 the label it names to the issue, which gives it to your bot. The account of
 [Your GitHub](#your-github) needs write access to the repository, and the label
 must exist there.

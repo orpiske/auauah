@@ -1,5 +1,6 @@
 import { useSyncExternalStore } from 'react'
 import type { ListId } from './summary'
+import { SUGGESTIONS, type Suggestion } from './triage'
 
 /** What the page shows, as the address keeps it: a reload, Back and a bookmark
  * lead there again. */
@@ -7,6 +8,8 @@ export interface Place {
   list: ListId | null
   /** The project that "Work to hand out" is limited to. */
   project: string | null
+  /** The suggestion that it is limited to. */
+  suggestion: Suggestion | null
 }
 
 const LISTS: Record<ListId, true> = {
@@ -20,18 +23,30 @@ const LISTS: Record<ListId, true> = {
   notifications: true,
 }
 
+export const NOWHERE: Place = { list: null, project: null, suggestion: null }
+
 const isList = (name: string): name is ListId => Object.hasOwn(LISTS, name)
+const isSuggestion = (name: string): name is Suggestion => Object.hasOwn(SUGGESTIONS, name)
 
 /** `#work?project=owner/name` as a place. */
 export function parse(hash: string): Place {
   const [name = '', query] = hash.replace(/^#/, '').split('?')
-  if (!isList(name)) return { list: null, project: null }
-  return { list: name, project: new URLSearchParams(query).get('project') }
+  if (!isList(name)) return NOWHERE
+  const params = new URLSearchParams(query)
+  const suggestion = params.get('suggestion') ?? ''
+  return {
+    list: name,
+    project: params.get('project'),
+    suggestion: isSuggestion(suggestion) ? suggestion : null,
+  }
 }
 
-export function format({ list, project }: Place): string {
+export function format({ list, project, suggestion }: Place): string {
   if (!list) return ''
-  return project ? `#${list}?${new URLSearchParams({ project })}` : `#${list}`
+  const params = new URLSearchParams()
+  if (project) params.set('project', project)
+  if (suggestion) params.set('suggestion', suggestion)
+  return params.size ? `#${list}?${params}` : `#${list}`
 }
 
 const listeners = new Set<() => void>()

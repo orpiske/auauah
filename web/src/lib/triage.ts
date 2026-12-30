@@ -85,6 +85,14 @@ export const SUGGESTIONS: Record<Suggestion, string> = {
   person: 'Leave to a person',
 }
 
+/** The same in a word, for a filter. */
+export const SHORT: Record<Suggestion, string> = {
+  implement: 'Ready',
+  analyze: 'Analysis',
+  ask: 'Ask',
+  person: 'Person',
+}
+
 export const SURE: Record<Item['confidence'], string> = {
   high: 'Sure',
   medium: 'Fairly sure',

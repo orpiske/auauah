@@ -15,6 +15,8 @@ export interface Tile {
   note: string
   /** Bots wait for the person. */
   urgent?: boolean
+  /** A plain list of GitHub: a smaller card. */
+  small?: boolean
 }
 
 const KINDS: Record<Kind, [one: string, many: string]> = {
@@ -54,7 +56,7 @@ export function tiles(fleet: Fleet, work: Tile | null = null, now: number = Date
     pulls && yourMoveTile(pulls),
     work,
     pulls && staleTile(pulls, now),
-    ...(github ? githubTiles(github, now) : []),
+    ...(github ? githubTiles(github, pulls, now) : []),
   ]
   return cards.filter((card) => card !== null)
 }
@@ -64,7 +66,7 @@ const unread = ({ errors }: Pulls) => (errors.length > 0 ? 'Could not be read' :
 function yourMoveTile(pulls: Pulls): Tile {
   const list = pulls.your_move
   const count = (kind: Pull['kind']) => list?.filter((pull) => pull.kind === kind).length ?? 0
-  const [own, reviews] = [count('own'), count('review')]
+  const [own, reviews] = [count('own') + count('ready'), count('review')]
   const parts = [
     own > 0 && `${own} yours`,
     reviews > 0 && `${reviews} review${reviews > 1 ? 's' : ''}`,
@@ -90,19 +92,27 @@ function staleTile(pulls: Pulls, now: number): Tile {
   }
 }
 
-function githubTiles(github: GitHub, now: number): Tile[] {
+function githubTiles(github: GitHub, own: Pulls | null, now: number): Tile[] {
   const { reviews, messages, pulls, notifications, more_notifications: more } = github
   const tile = (id: ListId, label: string, list: Thread[] | null, note: string): Tile => ({
     id,
     label,
     count: list && list.length,
     note: list ? note : github.ready ? 'Could not be read' : 'Reading GitHub',
+    small: true,
   })
   const withBots = github.reviews_with_bots
+  const moves = new Set(own?.your_move?.map((pull) => pull.url))
+  const both = reviews?.filter((review) => moves.has(review.url)).length ?? 0
+  const note = both
+    ? `${both} also in Your move`
+    : withBots
+      ? `${withBots} more with your bots`
+      : ''
   const newest = messages?.[0]?.updated_at ?? null
   const drafts = pulls?.filter((pull) => pull.draft).length ?? 0
   return [
-    tile('reviews', 'Reviews', reviews, withBots ? `${withBots} more with your bots` : ''),
+    tile('reviews', 'Reviews', reviews, note),
     tile('messages', 'Mentions', messages, newest ? `Newest ${relative(newest, now)}` : ''),
     tile(
       'pulls',

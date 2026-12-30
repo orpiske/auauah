@@ -37,6 +37,8 @@ const UPDATERS: [&str; 2] = ["dependabot[bot]", "renovate[bot]"];
 pub enum Kind {
     /// The person opened it.
     Own,
+    /// The person opened it, and can merge it now.
+    Ready,
     /// The person reviews it.
     Review,
     /// Updates of dependencies, all those of a repository together.
@@ -272,15 +274,14 @@ impl Moves {
     /// not the person's move?
     fn add(
         &mut self,
-        kind: Kind,
         (found, problem): (Vec<(Thread, Facts)>, Option<String>),
-        decide: impl Fn(&Facts) -> Option<String>,
+        decide: impl Fn(&Facts) -> Option<(Kind, String)>,
     ) -> usize {
         self.errors.extend(problem);
         let mut others = 0;
         for (thread, facts) in found {
             match decide(&facts) {
-                Some(what) => self.pulls.push(Pull {
+                Some((kind, what)) => self.pulls.push(Pull {
                     thread,
                     kind,
                     what,
@@ -309,13 +310,13 @@ async fn your_move(github: &GitHub) -> Result<Moves> {
         read_some(github, &token, reviewed, false),
     );
     let mut moves = Moves::default();
-    moves.waiting = moves.add(Kind::Own, own, |facts| facts.own(me));
-    moves.add(Kind::Review, asked, |facts| {
-        Some(asked_for(facts.reviewed_before(me)))
+    moves.waiting = moves.add(own, |facts| facts.own(me));
+    moves.add(asked, |facts| {
+        Some((Kind::Review, asked_for(facts.reviewed_before(me))))
     });
-    moves.add(Kind::Review, reviewed, |facts| {
-        let answered = facts.answers(me);
-        answered.then(|| "The author pushed after you asked for changes.".into())
+    moves.add(reviewed, |facts| {
+        let what = "The author pushed after you asked for changes.";
+        facts.answers(me).then(|| (Kind::Review, what.into()))
     });
     moves.pulls.sort_by_key(|p| p.thread.updated_at);
     Ok(moves)

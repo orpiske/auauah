@@ -91,13 +91,7 @@ function WaitingRow({ item, projects, handling }: RowProps) {
             {item.title}
           </a>
           <p className="text-body-sm text-muted-foreground">{item.reason}</p>
-          {item.missing.length > 0 && (
-            <ul className="mt-1 list-disc pl-5 text-body-sm text-muted-foreground">
-              {item.missing.map((missing) => (
-                <li key={missing}>{missing}</li>
-              ))}
-            </ul>
-          )}
+          {item.missing.length > 0 && <Questions lines={item.missing} />}
           <p className="mt-1 flex items-center gap-2 text-label font-normal text-muted-foreground">
             {facts.filter(Boolean).join(' · ')}
             {item.corrected && <Badge tone="info">You said so</Badge>}
@@ -130,6 +124,34 @@ function WaitingRow({ item, projects, handling }: RowProps) {
       {add.isError && <Problem>The label was not added: {add.error.message}.</Problem>}
       {say.isError && <Problem>This was not saved: {say.error.message}.</Problem>}
     </li>
+  )
+}
+
+/** What the issue does not say, behind its number. */
+function Questions({ lines }: { lines: string[] }) {
+  const [open, setOpen] = useState(false)
+  return (
+    <>
+      <button
+        type="button"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+        className={cn(
+          'mt-1 block cursor-pointer text-label font-normal text-primary hover:underline pointer-coarse:py-2',
+          FOCUS,
+        )}
+      >
+        <span aria-hidden="true">{open ? '▾' : '▸'} </span>
+        {lines.length} open question{lines.length > 1 && 's'}
+      </button>
+      {open && (
+        <ul className="mt-1 list-disc pl-5 text-body-sm text-muted-foreground">
+          {lines.map((line) => (
+            <li key={line}>{line}</li>
+          ))}
+        </ul>
+      )}
+    </>
   )
 }
 
