@@ -37,6 +37,33 @@ its name: it must be you, not a bot. If it is a bot's, set `github.token` in
 `auauah.yaml`. GitHub gives notifications only to a classic token with the
 `notifications` or `repo` scope.
 
+## Suggestions for open issues
+
+`auauah triage` looks at the open issues of your projects and suggests what to
+do with each: give it to a bot, ask a bot for an analysis, ask the reporter, or
+leave it to a person. It prints a report in Markdown and changes nothing on
+GitHub.
+
+```sh
+auauah triage > report.md                         # the projects of auauah.yaml
+auauah triage amaru-oss/amaru-light --limit 10    # one project, ten issues
+auauah triage amaru-oss/amaru-light --issue 42    # one issue
+```
+
+List your `projects` in `auauah.yaml`, with the labels they use, and the
+`model` that judges: [auauah.example.yaml](auauah.example.yaml) shows both.
+
+Rules come first. They set aside an issue that has an assignee, a bot's ticket,
+an open pull request that closes it, a label a bot acts on, sub-issues, or an
+open issue it depends on. The model judges the others from their text and
+comments: it does not see the code, and has no access to GitHub. The issues'
+text goes to the endpoint you set, so use another Auauah, with its own
+settings, for projects that need another one.
+
+`--limit` is the number of issues of each project that go to the model, 40
+unless you say otherwise. To change how it judges, run
+`auauah prompt > triage.md`, edit the file and set `prompt: triage.md`.
+
 ## Settings
 
 All optional, in `auauah.yaml` in the current folder or in
@@ -61,6 +88,8 @@ reload, start `auauah`, then `npm run dev` in `web/`.
 - `src/amaru_bot.rs` runs `amaru-bot`; `src/client.rs` reads one bot's API.
 - `src/fleet.rs` keeps the last answer of every bot in memory.
 - `src/github.rs` reads your GitHub.
+- `src/triage/` makes the suggestions for open issues; `prompts/triage.md` is
+  the built-in prompt.
 - `src/attention.rs` decides what waits for you.
 - `web/` is the page. Its tokens and basic components are copied from
   Amaru Light's `web/`.

@@ -8,4 +8,5 @@ mod client;
 pub mod fleet;
 mod github;
 pub mod settings;
+pub mod triage;
 pub mod web;

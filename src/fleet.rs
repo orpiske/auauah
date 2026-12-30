@@ -242,6 +242,18 @@ impl Fleet {
         }
     }
 
+    /// The issues and pull requests that the bots have tickets for, and why
+    /// some of them could not be asked.
+    pub(crate) fn taken(&self) -> (Taken, Vec<String>) {
+        let state = self.lock();
+        let looking = state.discovery_error.iter().cloned();
+        let reading = state.bots.iter().filter_map(|(name, bot)| {
+            let error = bot.error.as_ref()?;
+            Some(format!("The tickets of {name} are not known: {error}"))
+        });
+        (taken(&state.bots), looking.chain(reading).collect())
+    }
+
     pub fn view(&self) -> FleetView {
         let state = self.lock();
         FleetView {

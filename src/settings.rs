@@ -3,7 +3,12 @@
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
-use std::{collections::HashSet, net::SocketAddr, path::Path, time::Duration};
+use std::{
+    collections::HashSet,
+    net::SocketAddr,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(default, deny_unknown_fields)]
@@ -18,6 +23,83 @@ pub struct Settings {
     /// Bots that `amaru-bot` did not start.
     pub bots: Vec<ListedBot>,
     pub github: GitHubSettings,
+    /// The projects whose issues `auauah triage` looks at.
+    pub projects: Vec<ProjectSettings>,
+    /// The model that judges the issues; without one only the rules do.
+    pub model: Option<ModelSettings>,
+    /// The file with the prompt for the model, relative to the settings file;
+    /// without it, the built-in one.
+    pub prompt: Option<PathBuf>,
+}
+
+/// A repository whose issues need suggestions.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ProjectSettings {
+    /// `owner/name`.
+    pub repo: String,
+    /// A sentence or two that help the model understand the issues.
+    #[serde(default)]
+    pub about: Option<String>,
+    /// The label that gives an issue to a bot.
+    #[serde(default = "implement")]
+    pub implement: String,
+    /// The label that asks a bot for an analysis.
+    #[serde(default = "analyze")]
+    pub analyze: String,
+    /// Labels of issues to leave alone.
+    #[serde(default = "skip")]
+    pub skip: Vec<String>,
+}
+
+fn implement() -> String {
+    "needs-implementation".into()
+}
+
+fn analyze() -> String {
+    "needs-analysis".into()
+}
+
+fn skip() -> Vec<String> {
+    vec!["epic".into()]
+}
+
+impl ProjectSettings {
+    /// A project with the default labels.
+    pub fn new(repo: &str) -> Self {
+        Self {
+            repo: repo.into(),
+            about: None,
+            implement: implement(),
+            analyze: analyze(),
+            skip: skip(),
+        }
+    }
+}
+
+/// A model behind an OpenAI-compatible endpoint.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct ModelSettings {
+    /// The address before `/chat/completions`.
+    pub url: String,
+    /// The model's name there.
+    pub name: String,
+    /// The environment variable that holds the key, if the endpoint wants one.
+    #[serde(default)]
+    pub key_env: Option<String>,
+}
+
+impl ModelSettings {
+    pub(crate) fn key(&self) -> Result<Option<String>> {
+        let Some(name) = &self.key_env else {
+            return Ok(None);
+        };
+        match std::env::var(name) {
+            Ok(key) if !key.trim().is_empty() => Ok(Some(key.trim().to_owned())),
+            _ => bail!("the model's key is missing: set the environment variable {name}"),
+        }
+    }
 }
 
 /// The person's own GitHub.
@@ -62,6 +144,9 @@ impl Default for Settings {
             poll_seconds: 10,
             bots: Vec::new(),
             github: GitHubSettings::default(),
+            projects: Vec::new(),
+            model: None,
+            prompt: None,
         }
     }
 }
@@ -70,7 +155,13 @@ impl Settings {
     /// Read `path`; a missing file is an error only when it was asked for.
     pub fn load(path: &Path, required: bool) -> Result<Self> {
         match std::fs::read_to_string(path) {
-            Ok(text) => Self::parse(&text).with_context(|| format!("in {}", path.display())),
+            Ok(text) => {
+                let settings = Self::parse(&text);
+                let mut settings = settings.with_context(|| format!("in {}", path.display()))?;
+                let folder = path.parent().unwrap_or(Path::new(""));
+                settings.prompt = settings.prompt.map(|prompt| folder.join(prompt));
+                Ok(settings)
+            }
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && !required => Ok(Self::default()),
             Err(e) => Err(e).with_context(|| format!("cannot read {}", path.display())),
         }
@@ -93,18 +184,70 @@ impl Settings {
             if !names.insert(&bot.name) {
                 bail!("two bots are named {}", bot.name);
             }
-            if !bot.url.starts_with("http://") && !bot.url.starts_with("https://") {
+            if !is_http(&bot.url) {
                 bail!(
                     "the url of {} must start with http:// or https://",
                     bot.name
                 );
             }
         }
+        self.check_triage()
+    }
+
+    fn check_triage(&self) -> Result<()> {
+        let mut repos = HashSet::new();
+        for ProjectSettings { repo, .. } in &self.projects {
+            check_repo(repo)?;
+            if !repos.insert(repo.to_ascii_lowercase()) {
+                bail!("the project {repo} is listed twice");
+            }
+        }
+        if let Some(model) = &self.model {
+            if !is_http(&model.url) {
+                bail!("the url of the model must start with http:// or https://");
+            }
+            if model.name.is_empty() {
+                bail!("the model has no name");
+            }
+        }
         Ok(())
+    }
+
+    /// The project of `repo`: the one listed, or one with the default labels.
+    pub fn project(&self, repo: &str) -> Result<ProjectSettings> {
+        check_repo(repo)?;
+        let mut listed = self.projects.iter();
+        let found = listed.find(|p| p.repo.eq_ignore_ascii_case(repo));
+        Ok(found.cloned().unwrap_or_else(|| ProjectSettings::new(repo)))
+    }
+
+    /// The prompt for the model.
+    pub fn prompt_text(&self) -> Result<String> {
+        match &self.prompt {
+            None => Ok(crate::triage::PROMPT.into()),
+            Some(path) => std::fs::read_to_string(path)
+                .with_context(|| format!("cannot read the prompt {}", path.display())),
+        }
     }
 
     pub const fn poll_interval(&self) -> Duration {
         Duration::from_secs(self.poll_seconds)
+    }
+}
+
+fn is_http(url: &str) -> bool {
+    url.starts_with("http://") || url.starts_with("https://")
+}
+
+/// The name goes into addresses of GitHub's API.
+fn check_repo(repo: &str) -> Result<()> {
+    let part = |p: &str| {
+        let known = |c: char| c.is_ascii_alphanumeric() || "-_.".contains(c);
+        !matches!(p, "" | "." | "..") && p.chars().all(known)
+    };
+    match repo.split_once('/') {
+        Some((owner, name)) if part(owner) && part(name) => Ok(()),
+        _ => bail!("a project is owner/name, not {repo:?}"),
     }
 }
 
@@ -128,9 +271,34 @@ mod tests {
             "poll_seconds: 0",
             "bots: [{name: a, url: 'localhost:1'}]",
             "bots: [{name: a, url: 'http://x'}, {name: a, url: 'http://y'}]",
+            "projects: [{repo: amaru-light}]",
+            "projects: [{repo: o/a/b}]",
+            "projects: [{repo: o/a}, {repo: O/a}]",
+            "model: {url: localhost, name: m}",
+            "model: {url: 'http://x', name: ''}",
         ] {
             assert!(Settings::parse(wrong).is_err(), "{wrong}");
         }
+    }
+
+    #[test]
+    fn a_project_has_default_labels_and_the_prompt_is_next_to_the_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("auauah.yaml");
+        let text = "projects: [{repo: o/a, implement: amaru}]\nprompt: mine.md\n";
+        std::fs::write(&path, text).unwrap();
+        std::fs::write(dir.path().join("mine.md"), "Mine").unwrap();
+        let settings = Settings::load(&path, true).unwrap();
+        assert_eq!(settings.prompt_text().unwrap(), "Mine");
+        let listed = settings.project("O/a").unwrap();
+        assert_eq!(
+            (listed.implement.as_str(), listed.analyze.as_str()),
+            ("amaru", "needs-analysis")
+        );
+        assert_eq!(
+            settings.project("o/b").unwrap(),
+            ProjectSettings::new("o/b")
+        );
     }
 
     #[test]

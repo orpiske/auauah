@@ -186,7 +186,7 @@ impl GitHub {
 
     /// The token of the settings, else the one `gh` is signed in with. It is
     /// asked for each time, so a new sign-in counts at once.
-    async fn token(&self) -> Result<String> {
+    pub(crate) async fn token(&self) -> Result<String> {
         if let Some(token) = &self.settings.token {
             return Ok(token.clone());
         }
@@ -245,7 +245,7 @@ impl GitHub {
         Ok((all, wait))
     }
 
-    async fn get<T: DeserializeOwned>(
+    pub(crate) async fn get<T: DeserializeOwned>(
         &self,
         token: &str,
         path: &str,
