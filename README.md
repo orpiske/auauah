@@ -2,8 +2,8 @@
 
 One page for all the [Amaru Light](https://github.com/amaru-oss/amaru-light)
 bots on a machine. It shows what waits for you in any of them (questions,
-approvals, blocked tickets, pull requests to review, agents to sign in) and
-how each bot is doing.
+approvals, blocked tickets, pull requests to review, agents to sign in, bots
+that have not answered for 10 minutes) and how each bot is doing.
 
 The page changes nothing at the bots, and on GitHub only what you ask for
 with a button: it adds a label to an issue. Any other click opens the bot, or
@@ -11,7 +11,8 @@ the pull request, where you act. The bots keep all their own state, and work
 the same when Auauah is not running.
 
 The top of the page is a row of cards with numbers. A click on one opens its
-list below.
+list below. The address keeps the open list, so you can bookmark it, and the
+browser's tab shows how much waits for you.
 
 ## Run it
 

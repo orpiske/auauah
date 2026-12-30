@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
+import { CloseButton } from '@/components/ui/small-button'
 
 /** The list behind a number of the dashboard. */
 export function ListCard({
@@ -20,13 +21,7 @@ export function ListCard({
     <Card>
       <CardHeader className="flex-row items-baseline justify-between pb-4">
         <CardTitle>{title}</CardTitle>
-        <button
-          type="button"
-          onClick={onClose}
-          className="cursor-pointer text-body-sm text-primary hover:underline"
-        >
-          Close
-        </button>
+        <CloseButton onClick={onClose} />
       </CardHeader>
       {empty ? (
         <p className="border-t border-border p-5 text-body-sm text-muted-foreground">{empty}</p>

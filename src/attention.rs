@@ -11,7 +11,9 @@ use serde_json::Value;
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq, PartialOrd, Ord)]
 #[serde(rename_all = "snake_case")]
 pub enum Kind {
-    // These two keep a whole bot from working, so they sort first.
+    /// The bot does not answer.
+    Offline,
+    // These keep a whole bot from working, so they sort first.
     Setup,
     SignIn,
     Question,
@@ -34,6 +36,19 @@ pub struct Item {
     pub detail: String,
     pub url: String,
     pub since: Option<DateTime<Utc>>,
+}
+
+/// The bot at `url` that has not answered since `since`.
+pub fn offline(bot: &str, url: Option<&str>, since: DateTime<Utc>, why: &str) -> Item {
+    Item {
+        kind: Kind::Offline,
+        bot: bot.to_owned(),
+        reference: None,
+        title: None,
+        detail: why.to_owned(),
+        url: url.unwrap_or_default().to_owned(),
+        since: Some(since),
+    }
 }
 
 /// What each `(name, url, reading)` waits for: first what stops a whole

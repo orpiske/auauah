@@ -25,13 +25,29 @@ export function SmallButton({
       aria-disabled={busy}
       aria-expanded={expanded}
       className={cn(
-        'cursor-pointer rounded-md border border-border px-2.5 py-1 text-label font-normal hover:border-primary aria-disabled:cursor-default aria-disabled:opacity-50',
+        'cursor-pointer rounded-md border border-border px-2.5 py-1 text-label font-normal hover:border-primary aria-disabled:cursor-default aria-disabled:opacity-50 pointer-coarse:py-2.5',
         FOCUS,
         expanded && 'border-primary',
         primary && 'border-primary bg-primary text-primary-foreground hover:bg-primary/90',
       )}
     >
       {children}
+    </button>
+  )
+}
+
+/** The link at the top of a list. */
+export function CloseButton({ onClick }: { onClick: () => void }) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      className={cn(
+        '-my-2.5 cursor-pointer py-2.5 text-body-sm text-primary hover:underline',
+        FOCUS,
+      )}
+    >
+      Close
     </button>
   )
 }

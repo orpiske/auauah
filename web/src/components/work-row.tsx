@@ -189,7 +189,7 @@ function HandledRow({ item, done, projects, handling }: RowProps & { done: Done 
           onClick={() => !back.isPending && back.mutate()}
           aria-disabled={back.isPending}
           className={cn(
-            'cursor-pointer text-label font-normal text-primary hover:underline',
+            'cursor-pointer text-label font-normal text-primary hover:underline pointer-coarse:-my-2 pointer-coarse:py-2',
             FOCUS,
           )}
         >
