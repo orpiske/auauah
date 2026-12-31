@@ -1,15 +1,24 @@
 //! What waits for the person on GitHub, read as that person: unread
 //! notifications, their open pull requests and the reviews asked of them.
 
+#[cfg(test)]
+mod asking;
+mod budget;
+
+use self::budget::{Budget, Limited, is_search};
 use crate::settings::GitHubSettings;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
-use reqwest::{RequestBuilder, Response, StatusCode, header::HeaderMap};
+use reqwest::{
+    RequestBuilder, Response, StatusCode,
+    header::{ETAG, HeaderMap, IF_NONE_MATCH},
+};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
     collections::BTreeMap,
+    hash::{BuildHasher, BuildHasherDefault, DefaultHasher},
     process::Stdio,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{Arc, Mutex, MutexGuard, PoisonError},
     time::Duration,
 };
 
@@ -77,6 +86,7 @@ struct State {
 pub struct GitHub {
     settings: GitHubSettings,
     http: reqwest::Client,
+    budget: Arc<Budget>,
     state: Mutex<State>,
 }
 
@@ -137,6 +147,7 @@ impl GitHub {
             .timeout(TIMEOUT)
             .user_agent("auauah");
         Ok(Self {
+            budget: Budget::of(&settings.api),
             settings,
             http: http.build().context("cannot set up the HTTP client")?,
             state: Mutex::default(),
@@ -258,12 +269,66 @@ impl GitHub {
         path: &str,
         query: &[(&str, String)],
     ) -> Result<(T, HeaderMap)> {
-        let api = self.settings.api.trim_end_matches('/');
-        let request = self.http.get(format!("{api}{path}")).query(query);
-        let response = Box::pin(send(request, token, path)).await?;
-        let headers = response.headers().clone();
-        let answer = response.json().await.map_err(reqwest::Error::without_url);
+        let (body, headers) = match Box::pin(self.ask(token, path, query)).await {
+            // The next minute has searches again: `Budget::turn` waits for it.
+            Err(e) if is_search(path) && e.is::<Limited>() => {
+                Box::pin(self.ask(token, path, query)).await?
+            }
+            answer => answer?,
+        };
+        let answer = serde_json::from_slice(&body);
         Ok((answer.context("cannot read GitHub's answer")?, headers))
+    }
+
+    /// Ask for `path`. What GitHub answered before comes back when it did not
+    /// change, which does not count towards the person's limit.
+    async fn ask(
+        &self,
+        token: &str,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<(Arc<[u8]>, HeaderMap)> {
+        // Each account sees something else.
+        let asked = (token, path, query);
+        let asked = format!(
+            "{path} {}",
+            BuildHasherDefault::<DefaultHasher>::default().hash_one(asked)
+        );
+        let last = self.budget.last(&asked);
+        let api = self.settings.api.trim_end_matches('/');
+        let mut request = self.http.get(format!("{api}{path}")).query(query);
+        if let Some((mark, _)) = &last {
+            request = request.header(IF_NONE_MATCH, mark);
+        }
+        let response = Box::pin(self.send(request, token, path)).await?;
+        let headers = response.headers().clone();
+        if let Some((_, same)) = last.filter(|_| response.status() == StatusCode::NOT_MODIFIED) {
+            return Ok((same, headers));
+        }
+        let body = response.bytes().await.map_err(reqwest::Error::without_url);
+        let body: Arc<[u8]> = body.context("cannot read GitHub's answer")?.as_ref().into();
+        let mark = headers.get(ETAG).and_then(|mark| mark.to_str().ok());
+        // Histories are long, and only read again after a change.
+        if let Some(mark) = mark.filter(|_| !path.ends_with("/timeline") && !is_search(path)) {
+            self.budget.keep(asked, mark.to_owned(), Arc::clone(&body));
+        }
+        Ok((body, headers))
+    }
+
+    /// Send `request` for `path` when it is its turn. All requests go through
+    /// here, so that they share one budget.
+    async fn send(&self, request: RequestBuilder, token: &str, path: &str) -> Result<Response> {
+        self.budget.turn(path).await?;
+        let sent = Box::pin(send(request, token, path)).await;
+        match &sent {
+            Ok(response) => self.budget.note(path, response.headers()),
+            Err(e) => {
+                if let Some(limited) = e.downcast_ref::<Limited>() {
+                    self.budget.refused(path, *limited);
+                }
+            }
+        }
+        sent
     }
 
     /// Add `label` to an issue. A label that the repository does not have is
@@ -278,7 +343,7 @@ impl GitHub {
         let path = format!("/repos/{repo}/issues/{number}/labels");
         let request = self.http.post(format!("{api}{path}"));
         let request = request.json(&serde_json::json!({ "labels": [label] }));
-        let sent = send(request, &token, &path).await;
+        let sent = self.send(request, &token, &path).await;
         sent.with_context(|| format!("cannot add the label {label}"))?;
         Ok(())
     }
@@ -466,10 +531,14 @@ async fn send(request: RequestBuilder, token: &str, path: &str) -> Result<Respon
         }
     })?;
     let status = response.status();
-    if status.is_success() {
+    if status.is_success() || status == StatusCode::NOT_MODIFIED {
         return Ok(response);
     }
+    let headers = response.headers().clone();
     let problem: Problem = response.json().await.unwrap_or_default();
+    if let Some(limited) = Limited::from(status, &headers, &problem.message) {
+        bail!(limited);
+    }
     bail!(
         "GitHub answered {status}: {}{}",
         problem.message.trim_end_matches('.'),
