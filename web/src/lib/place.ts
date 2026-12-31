@@ -2,21 +2,25 @@ import { useSyncExternalStore } from 'react'
 import type { ListId } from './summary'
 import { SUGGESTIONS, type Suggestion } from './triage'
 
+/** The lists of the page "Pull requests". */
+export type PullListId = 'safe' | 'your_move' | 'stale'
+
 /** What the page shows, as the address keeps it: a reload, Back and a bookmark
  * lead there again. */
 export interface Place {
-  list: ListId | null
+  list: ListId | PullListId | null
   /** The project that "Work to hand out" is limited to. */
   project: string | null
   /** The suggestion that it is limited to. */
   suggestion: Suggestion | null
 }
 
-const LISTS: Record<ListId, true> = {
+const PULL_LISTS: Record<PullListId, true> = { safe: true, your_move: true, stale: true }
+
+const LISTS: Record<ListId | PullListId, true> = {
+  ...PULL_LISTS,
   attention: true,
-  your_move: true,
   work: true,
-  stale: true,
   reviews: true,
   messages: true,
   pulls: true,
@@ -25,7 +29,8 @@ const LISTS: Record<ListId, true> = {
 
 export const NOWHERE: Place = { list: null, project: null, suggestion: null }
 
-const isList = (name: string): name is ListId => Object.hasOwn(LISTS, name)
+export const isPullList = (name: string): name is PullListId => Object.hasOwn(PULL_LISTS, name)
+const isList = (name: string): name is ListId | PullListId => Object.hasOwn(LISTS, name)
 const isSuggestion = (name: string): name is Suggestion => Object.hasOwn(SUGGESTIONS, name)
 
 /** `#work?project=owner/name` as a place. */

@@ -2,7 +2,7 @@
 //! What waits, and for whom, is read from facts: reviews, checks, conflicts
 //! and dates.
 
-mod facts;
+pub(crate) mod facts;
 
 use self::facts::{Facts, User, facts};
 use crate::{

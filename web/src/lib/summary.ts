@@ -1,8 +1,8 @@
-import type { Fleet, GitHub, Item, Kind, Pull, Pulls, Thread } from './fleet'
-import { days, relative } from './format'
+import type { Fleet, GitHub, Item, Kind, Pulls, Thread } from './fleet'
+import { relative } from './format'
 
-export type ListId =
-  'attention' | 'your_move' | 'work' | 'stale' | 'reviews' | 'messages' | 'pulls' | 'notifications'
+/** The lists behind the cards. The pull requests have a page of their own. */
+export type ListId = 'attention' | 'work' | 'reviews' | 'messages' | 'pulls' | 'notifications'
 
 /** A card of the dashboard: a number, and the list behind it. */
 export interface Tile {
@@ -51,45 +51,8 @@ export function tiles(fleet: Fleet, work: Tile | null = null, now: number = Date
     note: kinds(attention) || 'No bot waits for you',
     urgent: attention.length > 0,
   }
-  const cards = [
-    own,
-    pulls && yourMoveTile(pulls),
-    work,
-    pulls && staleTile(pulls, now),
-    ...(github ? githubTiles(github, pulls, now) : []),
-  ]
+  const cards = [own, work, ...(github ? githubTiles(github, pulls, now) : [])]
   return cards.filter((card) => card !== null)
-}
-
-const unread = ({ errors }: Pulls) => (errors.length > 0 ? 'Could not be read' : 'Reading GitHub')
-
-function yourMoveTile(pulls: Pulls): Tile {
-  const list = pulls.your_move
-  const count = (kind: Pull['kind']) => list?.filter((pull) => pull.kind === kind).length ?? 0
-  const [own, reviews] = [count('own') + count('ready'), count('review')]
-  const parts = [
-    own > 0 && `${own} yours`,
-    reviews > 0 && `${reviews} review${reviews > 1 ? 's' : ''}`,
-  ]
-  const note = parts.filter(Boolean).join(', ') || 'No pull request waits for you'
-  return {
-    id: 'your_move',
-    label: 'Your move',
-    count: list && list.length,
-    note: list ? note : unread(pulls),
-  }
-}
-
-function staleTile(pulls: Pulls, now: number): Tile {
-  const list = pulls.stale
-  const oldest = list?.[0]?.updated_at ?? null
-  const note = oldest ? `Oldest ${days(oldest, now)}` : 'Nothing is stale'
-  return {
-    id: 'stale',
-    label: 'Going stale',
-    count: list && list.length,
-    note: list ? note : unread(pulls),
-  }
 }
 
 function githubTiles(github: GitHub, own: Pulls | null, now: number): Tile[] {

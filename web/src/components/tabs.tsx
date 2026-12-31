@@ -6,7 +6,7 @@ export interface Tab {
   label: string
   href: string
   /** How many things wait behind the tab. */
-  count?: number
+  count?: number | undefined
 }
 
 /** Links between views, of which one is open. */
