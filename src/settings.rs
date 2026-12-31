@@ -132,6 +132,8 @@ pub struct GitHubSettings {
     pub enabled: bool,
     /// The person's token; without it, the one `gh` is signed in with.
     pub token: Option<String>,
+    /// Reads repositories in place of the person, with a limit of its own.
+    pub app: Option<AppSettings>,
     /// Where the API is.
     pub api: String,
     /// Days without activity after which a pull request is stale.
@@ -143,10 +145,20 @@ impl Default for GitHubSettings {
         Self {
             enabled: true,
             token: None,
+            app: None,
             api: "https://api.github.com".into(),
             stale_days: 14,
         }
     }
+}
+
+/// A GitHub App that the person made for Auauah.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct AppSettings {
+    pub client_id: String,
+    /// The file of its private key. A relative one is next to the settings.
+    pub key: PathBuf,
 }
 
 /// A bot named in the settings file.
@@ -188,6 +200,9 @@ impl Settings {
                 let mut settings = settings.with_context(|| format!("in {}", path.display()))?;
                 let folder = path.parent().unwrap_or(Path::new(""));
                 settings.prompt = settings.prompt.map(|prompt| folder.join(prompt));
+                if let Some(app) = &mut settings.github.app {
+                    app.key = folder.join(&app.key);
+                }
                 let database = settings.database.take().map(|file| folder.join(file));
                 settings.database = database.or_else(|| Some(path.with_extension("db")));
                 Ok(settings)

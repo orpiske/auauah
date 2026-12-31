@@ -126,7 +126,36 @@ only what changed. The bots need a version of Amaru Light with `/api/insights`.
 
 GitHub takes 5,000 requests an hour from your account, and everything that signs
 in as you shares them: Auauah, `gh` and the bots that use your token. When they
-are used up, Auauah says when it goes on, and asks nothing until then.
+are used up, Auauah says when it goes on, and asks nothing until then. An app
+gives it a limit of its own.
+
+### Read with a GitHub App
+
+Auauah can read with a [GitHub App](https://github.com/settings/apps/new) and
+keep your token for what only you can do. The app gets at least 5,000 requests
+an hour of its own, and never writes.
+
+1. Make the app. Turn its webhook off, and give it **read-only** access to these
+   repository permissions: Checks, Commit statuses, Contents, Issues and Pull
+   requests.
+2. Generate a private key and save it next to `auauah.yaml`, readable only by
+   you (`chmod 600`).
+3. Install the app on your account, and on the organizations whose repositories
+   you work in.
+4. Name it in `auauah.yaml`:
+
+   ```yaml
+   github:
+     app:
+       client_id: Iv23...
+       key: auauah.pem
+   ```
+
+The app reads issues, pull requests, their reviews, comments, checks and
+history. Your token does the rest: labels and everything else that changes
+GitHub, your notifications, and the searches, which ask for what is yours and
+have a separate limit. It also reads what the app may not see, such as a private
+repository without the app.
 
 The page prints as a report, and **Download as Markdown** gives the same as a
 file. So does the command, for last week unless you say otherwise:

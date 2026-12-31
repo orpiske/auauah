@@ -25,6 +25,12 @@
 #   # signed in with on this machine. Notifications need a classic token with
 #   # the notifications or repo scope.
 #   token: ghp_...
+#   # A GitHub App that reads repositories in your place, with a limit of
+#   # requests of its own. The README says how to make one.
+#   app:
+#     client_id: Iv23...
+#     # The private key that GitHub gave you, next to this file.
+#     key: auauah.pem
 #   # For GitHub Enterprise: https://github.example.com/api/v3
 #   api: https://api.github.com
 #   # Days without activity after which a pull request is stale.
