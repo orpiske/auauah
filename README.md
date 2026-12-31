@@ -106,6 +106,38 @@ unless you say otherwise.
 
 Run `auauah prompt > triage.md`, edit the file and set `prompt: triage.md`.
 
+## Your numbers
+
+**Your numbers**, at the top of the page, tells how much got finished in a week
+and how much of your attention it took. The first number is the touches per merged pull
+request: your reviews, comments, merges and answers to bots, divided by the
+pull requests merged. Next to it are how long others and the bots waited for you, how many
+pull requests needed a second round or a later fix, and what the bots cost.
+
+Agents often work under your account. Auauah leaves out of your touches every
+review and comment with a note that an AI wrote it, and counts the reviews
+apart. One without such a note counts as yours.
+
+Auauah counts your own pull requests anywhere, those that you reviewed or
+commented on, and what you merged in the `projects` of `auauah.yaml`. The first
+read of GitHub takes a few minutes, and more than an hour for thousands of pull
+requests, as GitHub limits how much it answers. After that Auauah looks once an
+hour and reads only what changed. The bots need a version of Amaru Light with
+`/api/insights`.
+
+The page prints as a report, and **Download as Markdown** gives the same as a
+file. So does the command, for last week unless you say otherwise:
+
+```sh
+auauah report > week.md
+auauah report --week 2026-W52
+auauah report --month 2026-12
+auauah report --from 2026-12-01 --to 2026-12-15
+```
+
+Weeks go from Monday to Sunday in the time zone of Auauah's machine. Set
+`working_hours` to also see the waits without nights and weekends.
+
 ## Settings
 
 All optional, in `auauah.yaml` in the current folder or in
@@ -132,6 +164,7 @@ reload, start `auauah`, then `npm run dev` in `web/`.
 - `src/github.rs` reads your GitHub.
 - `src/pulls.rs` finds the pull requests that wait for you and the stale ones;
   `src/pulls/facts.rs` decides what is left to do.
+- `src/metrics/` counts your numbers and writes the report about them.
 - `src/triage/` makes the suggestions for open issues; `prompts/triage.md` is
   the built-in prompt.
 - `src/attention.rs` decides what waits for you.

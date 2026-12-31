@@ -1,8 +1,9 @@
 //! What Auauah reads from one bot's API. Bots run different versions, so
 //! unknown fields are ignored and missing ones get a default.
 
+use crate::metrics::{Insights, Period};
 use anyhow::{Context, Result, anyhow, bail};
-use chrono::{DateTime, Utc};
+use chrono::{DateTime, SecondsFormat, Utc};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
@@ -123,6 +124,24 @@ pub async fn read(http: &reqwest::Client, url: &str, token: Option<&str>) -> Res
         requests,
         reviews,
     })
+}
+
+/// What a bot says about a period.
+pub async fn insights(
+    http: &reqwest::Client,
+    url: &str,
+    token: Option<&str>,
+    period: Period,
+) -> Result<Insights> {
+    let time = |t: DateTime<Utc>| t.to_rfc3339_opts(SecondsFormat::Secs, true);
+    let (from, to) = (time(period.start()), time(period.end()));
+    get(
+        http,
+        url,
+        &format!("/api/insights?from={from}&to={to}"),
+        token,
+    )
+    .await
 }
 
 /// Every review, finished ones too. A bot from before reviews refuses the

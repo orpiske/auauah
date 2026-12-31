@@ -7,6 +7,7 @@ mod attention;
 mod client;
 pub mod fleet;
 mod github;
+pub mod metrics;
 mod pulls;
 pub mod settings;
 pub mod triage;

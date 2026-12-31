@@ -4,6 +4,7 @@ use crate::{
     amaru_bot, attention,
     client::{self, Reading, Refused},
     github::{self, GitHub, GitHubView, Taken},
+    metrics::{Insights, Period},
     pulls::{Pulls, PullsView},
     settings::Settings,
 };
@@ -267,6 +268,38 @@ impl Fleet {
             Some(format!("The tickets of {name} are not known: {error}"))
         });
         (taken(&state.bots), looking.chain(reading).collect())
+    }
+
+    /// What the bots that answer say about `period`, without those in
+    /// `known`, and which of them could not tell.
+    pub(crate) async fn insights(
+        &self,
+        period: Period,
+        known: &[(String, Insights)],
+    ) -> (Vec<(String, Insights)>, Vec<String>) {
+        let bots: Vec<_> = {
+            let state = self.lock();
+            let bots = state.bots.iter().filter(|(name, bot)| {
+                let answers = bot.last.is_some() && bot.error.is_none();
+                let runs = bot.found.state == RUNNING;
+                answers && runs && known.iter().all(|(k, _)| k != *name)
+            });
+            bots.filter_map(|(n, b)| Some((n.clone(), b.found.url.clone()?, b.token.clone())))
+                .collect()
+        };
+        let said = bots.into_iter().map(async |(name, url, token)| {
+            let said = client::insights(&self.http, &url, token.as_deref(), period).await;
+            said.map(|s| (name.clone(), s)).map_err(|_| name)
+        });
+        let said = futures::future::join_all(said).await;
+        let (mut found, mut silent) = (Vec::new(), Vec::new());
+        for answer in said {
+            match answer {
+                Ok(answer) => found.push(answer),
+                Err(name) => silent.push(name),
+            }
+        }
+        (found, silent)
     }
 
     pub fn view(&self) -> FleetView {

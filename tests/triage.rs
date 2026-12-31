@@ -225,7 +225,7 @@ async fn page(settings: Settings) -> (Arc<Board>, String) {
     let fleet = Fleet::new(settings.clone()).unwrap();
     let board = Board::new(settings, Arc::clone(&fleet)).unwrap().unwrap();
     board.round().await;
-    let url = serve(web::router(fleet, Some(Arc::clone(&board)))).await;
+    let url = serve(web::router(fleet, Some(Arc::clone(&board)), None)).await;
     (board, format!("{url}/api/triage"))
 }
 
