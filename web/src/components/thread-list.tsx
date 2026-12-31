@@ -5,7 +5,7 @@ import { reasonLabel, relative } from '@/lib/format'
 import type { ListId } from '@/lib/summary'
 
 /** The lists that have only links to GitHub. */
-type GitHubList = Exclude<ListId, 'attention' | 'your_move' | 'work' | 'stale'>
+type GitHubList = Exclude<ListId, 'attention' | 'work'>
 
 const TITLES: Record<GitHubList, string> = {
   reviews: 'Reviews asked of you',

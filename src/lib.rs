@@ -9,6 +9,7 @@ pub mod fleet;
 mod github;
 pub mod metrics;
 mod pulls;
+pub mod safe;
 pub mod settings;
 pub mod triage;
 pub mod web;
