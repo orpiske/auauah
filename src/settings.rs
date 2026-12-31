@@ -37,6 +37,8 @@ pub struct Settings {
     /// Where the suggestions and the metrics are kept: next to the settings file, with the
     /// same name, unless it is set.
     pub database: Option<PathBuf>,
+    /// Which pull requests are safe to merge without a closer look.
+    pub safe: SafeSettings,
     /// The person's working hours, Monday to Friday, such as `09:00-17:00`:
     /// the metrics then also count the waits in them alone.
     pub working_hours: Option<String>,
@@ -64,6 +66,10 @@ pub struct ProjectSettings {
     /// `stale_days` of `github`.
     #[serde(default)]
     pub stale_days: Option<u32>,
+    /// People whose small documentation changes are safe here, besides those
+    /// of `safe`.
+    #[serde(default)]
+    pub people: Vec<String>,
 }
 
 fn implement() -> String {
@@ -88,6 +94,7 @@ impl ProjectSettings {
             analyze: analyze(),
             skip: skip(),
             stale_days: None,
+            people: Vec::new(),
         }
     }
 }
@@ -149,6 +156,29 @@ impl Default for GitHubSettings {
     }
 }
 
+/// The pull requests that the page offers to merge together.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(default, deny_unknown_fields)]
+pub struct SafeSettings {
+    /// The logins of the people whose small documentation changes are safe.
+    pub people: Vec<String>,
+    /// People and organizations whose repositories are all looked at, besides
+    /// the person's own ones and the projects.
+    pub owners: Vec<String>,
+    /// Lines that a small documentation change adds and removes at most.
+    pub doc_lines: u64,
+}
+
+impl Default for SafeSettings {
+    fn default() -> Self {
+        Self {
+            people: Vec::new(),
+            owners: Vec::new(),
+            doc_lines: 10,
+        }
+    }
+}
+
 /// A bot named in the settings file.
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
@@ -174,6 +204,7 @@ impl Default for Settings {
             prompt: None,
             triage_minutes: 60,
             database: None,
+            safe: SafeSettings::default(),
             working_hours: None,
         }
     }
@@ -222,6 +253,12 @@ impl Settings {
             }
         }
         self.hours()?;
+        for owner in &self.safe.owners {
+            let known = |c: char| c.is_ascii_alphanumeric() || "-_".contains(c);
+            if owner.is_empty() || !owner.chars().all(known) {
+                bail!("an owner is the name of a person or an organization, not {owner:?}");
+            }
+        }
         self.check_triage()
     }
 
@@ -310,6 +347,8 @@ mod tests {
             "projects: [{repo: o/a/b}]",
             "projects: [{repo: o/a}, {repo: O/a}]",
             "working_hours: 9 to 5",
+            "safe: {owners: [o/a]}",
+            "safe: {docs: 10}",
             "model: {url: localhost, name: m}",
             "model: {url: 'http://x', name: ''}",
         ] {

@@ -6,8 +6,8 @@ approvals, blocked tickets, pull requests to review, agents to sign in, bots
 that have not answered for 10 minutes) and how each bot is doing.
 
 The page changes nothing at the bots, and on GitHub only what you ask for
-with a button: it adds a label to an issue. Any other click opens the bot, or
-the pull request, where you act. The bots keep all their own state, and work
+with a button: it adds a label to an issue, and approves and merges pull
+requests. Any other click opens the bot, or the pull request, where you act. The bots keep all their own state, and work
 the same when Auauah is not running.
 
 The top of the page is a row of cards with numbers. A click on one opens its
@@ -52,6 +52,41 @@ minutes.
 `projects` in `auauah.yaml`, each of which can set its own `stale_days`. The
 updates of Dependabot and Renovate are one line for each repository. Auauah
 looks once an hour.
+
+Both lists are in the tab **Pull requests**.
+
+## Safe to merge
+
+**Safe to merge** in the tab **Pull requests** lists what needs no closer look.
+Untick what you want to look at yourself, and one click approves and merges the
+others as you. The account of [Your GitHub](#your-github) needs write access to
+the repository. Two kinds are safe:
+
+- **Small updates by Dependabot**: minor and patch versions. An update of a 0.x
+  version, such as 0.12 to 0.13, may break things and is left out, and so are
+  preview versions. A group is as safe as its worst update.
+- **Small documentation changes** by you or someone on your list `safe.people`:
+  at most 10 lines added and removed (`safe.doc_lines`), in Markdown, AsciiDoc
+  or reStructuredText. Texts that guide an agent, such as `AGENTS.md` and files
+  in `prompts/`, are not documentation.
+
+At least one check must have run, and none may have failed or still run. There
+may be no conflict and no unanswered review. The end of the list says what was
+left out, and why.
+
+Auauah looks in your own repositories, the `projects` of `auauah.yaml` and all
+the repositories of `safe.owners`, every 15 minutes or when you click **Look
+again**.
+
+It merges one at a time and reads each again right before: GitHub merges only the
+commit that was checked. A documentation change with a new commit is skipped.
+Merging one update often puts another in conflict: Auauah then waits up to 3
+hours for Dependabot to rebase it and for its checks, and merges it if it still has
+the same updates. Dependabot stops rebasing after 30 days, so for an older one
+Auauah asks it with the comment `@dependabot rebase`.
+
+You can leave the page while it merges, but a restart of Auauah ends it: what
+was not merged is in the list again. The database keeps what each click merged.
 
 ## Suggestions for open issues
 
@@ -167,6 +202,7 @@ reload, start `auauah`, then `npm run dev` in `web/`.
 - `src/github.rs` reads your GitHub.
 - `src/pulls.rs` finds the pull requests that wait for you and the stale ones;
   `src/pulls/facts.rs` decides what is left to do.
+- `src/safe/` decides what is safe to merge, and merges it.
 - `src/metrics/` counts your numbers and writes the report about them.
 - `src/triage/` makes the suggestions for open issues; `prompts/triage.md` is
   the built-in prompt.

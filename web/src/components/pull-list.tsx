@@ -12,7 +12,7 @@ const GROUPS: [Pull['kind'], string][] = [
   ['review', 'Reviews'],
 ]
 
-export function YourMove({ pulls, onClose }: { pulls: Pulls; onClose: () => void }) {
+export function YourMove({ pulls }: { pulls: Pulls }) {
   const { your_move: list, waiting } = pulls
   const others =
     waiting === 1
@@ -23,7 +23,6 @@ export function YourMove({ pulls, onClose }: { pulls: Pulls; onClose: () => void
       title="Your move"
       empty={list?.length ? null : list ? 'No pull request waits for you.' : NOT_READ}
       footer={waiting > 0 ? others : null}
-      onClose={onClose}
     >
       {GROUPS.map(([kind, title]) => (
         <Group key={kind} title={title} pulls={list?.filter((pull) => pull.kind === kind) ?? []} />
@@ -53,14 +52,13 @@ function Group({ title, pulls }: { title: string; pulls: Pull[] }) {
   )
 }
 
-export function GoingStale({ pulls, onClose }: { pulls: Pulls; onClose: () => void }) {
+export function GoingStale({ pulls }: { pulls: Pulls }) {
   const { stale: list, stale_days: limit } = pulls
   return (
     <ListCard
       title="Going stale"
       empty={list?.length ? null : list ? 'Nothing is stale.' : NOT_READ}
       footer={`No activity for ${limit} days or more, unless a project sets another number.`}
-      onClose={onClose}
     >
       {list?.map((pull) => (
         <Row

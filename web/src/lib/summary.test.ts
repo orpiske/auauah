@@ -69,25 +69,15 @@ test('without GitHub there is one card', () => {
 
 const pull = (kind: Pull['kind']): Pull => ({ ...thread(), kind, what: '', waits_for: null })
 
-test('the pull requests have two cards', () => {
-  const now = Date.parse('2026-12-30T08:00:00Z')
+test('the pull requests have their own page and no card', () => {
   const pulls: Pulls = {
-    your_move: [pull('own'), pull('own'), pull('review')],
+    your_move: [pull('own')],
     waiting: 0,
     stale: [pull('other')],
     stale_days: 14,
     errors: [],
   }
-  const cards = (lists: Pulls) =>
-    tiles(fleet([], null, lists), null, now).map((t) => [t.id, t.count, t.note])
-  expect(cards(pulls).slice(1)).toEqual([
-    ['your_move', 3, '2 yours, 1 review'],
-    ['stale', 1, 'Oldest 2 days'],
-  ])
-  expect(cards({ ...pulls, your_move: null, stale: [] }).slice(1)).toEqual([
-    ['your_move', null, 'Reading GitHub'],
-    ['stale', 0, 'Nothing is stale'],
-  ])
+  expect(tiles(fleet([], null, pulls)).map((t) => t.id)).toEqual(['attention'])
 })
 
 test('the reviews say how many are your move too', () => {
@@ -100,6 +90,5 @@ test('the reviews say how many are your move too', () => {
   }
   const cards = tiles(fleet([], github, pulls))
   const note = (id: string) => cards.find((card) => card.id === id)?.note
-  expect(note('your_move')).toBe('1 yours, 1 review')
   expect(note('reviews')).toBe('1 also in Your move')
 })

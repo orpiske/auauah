@@ -2,6 +2,7 @@ use anyhow::{Context, Result, bail};
 use auauah::{
     fleet::Fleet,
     metrics::{self, Asked, Metrics, Period},
+    safe::{Pace, Safe},
     settings::Settings,
     triage::{Board, Scope, Triager},
     web,
@@ -117,6 +118,7 @@ async fn serve(settings: Settings) -> Result<()> {
     let listen = settings.listen;
     let fleet = Fleet::new(settings.clone())?;
     let metrics = Metrics::new(settings.clone(), Arc::clone(&fleet))?;
+    let safe = Safe::new(&settings, Pace::default())?;
     let board = Board::new(settings, Arc::clone(&fleet))?;
     let listener = tokio::net::TcpListener::bind(listen)
         .await
@@ -130,7 +132,10 @@ async fn serve(settings: Settings) -> Result<()> {
     if let Some(metrics) = &metrics {
         tasks.spawn(Arc::clone(metrics).watch());
     }
-    axum::serve(listener, web::router(fleet, board, metrics))
+    if let Some(safe) = &safe {
+        tasks.spawn(Arc::clone(safe).watch());
+    }
+    axum::serve(listener, web::router(fleet, board, metrics, safe))
         .with_graceful_shutdown(async {
             // Without the signal handler, the system's default ends the process.
             let _ = tokio::signal::ctrl_c().await;

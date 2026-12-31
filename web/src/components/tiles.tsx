@@ -23,7 +23,7 @@ export function Tiles({ tiles, open, onToggle }: Props) {
       <div
         className={cn(
           'grid grid-cols-2 gap-3 sm:gap-4',
-          large.length === 3 ? 'lg:grid-cols-3' : 'lg:grid-cols-4',
+          large.length === 3 ? 'lg:grid-cols-3' : large.length > 3 && 'lg:grid-cols-4',
           large.length % 2 === 1 && 'max-lg:*:first:col-span-2',
         )}
       >
