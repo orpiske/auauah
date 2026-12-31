@@ -6,6 +6,7 @@ import { MetricsPage } from '@/components/metrics-page'
 import { Notice } from '@/components/notice'
 import { GoingStale, YourMove } from '@/components/pull-list'
 import { ThreadList } from '@/components/thread-list'
+import { Tabs } from '@/components/tabs'
 import { cardId, Tiles } from '@/components/tiles'
 import { WorkList } from '@/components/work-list'
 import { Skeleton } from '@/components/ui/skeleton'
@@ -25,23 +26,14 @@ export function App() {
   if (numbers) {
     return (
       <Main>
-        <MetricsPage week={numbers.week} />
+        <Top open="metrics" login={login} />
+        <MetricsPage place={numbers} />
       </Main>
     )
   }
   return (
     <Main>
-      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
-        <h1 className="text-heading">Auauah</h1>
-        {fleet?.github && (
-          <p className="flex gap-4 text-body-sm text-muted-foreground">
-            {login && <span>GitHub as {login}</span>}
-            <a href="#metrics" className="text-primary hover:underline">
-              Your numbers
-            </a>
-          </p>
-        )}
-      </div>
+      <Top open="home" login={login} numbers={Boolean(fleet?.github)} />
       {isError && (
         <Notice>Auauah is not answering. {fleet && 'This page shows what it knew last.'}</Notice>
       )}
@@ -58,6 +50,37 @@ export function App() {
         !isError && <Skeleton className="h-64" />
       )}
     </Main>
+  )
+}
+
+/** The name of the page and the tabs of its views. */
+function Top({
+  open,
+  login,
+  numbers = true,
+}: {
+  open: 'home' | 'metrics'
+  login?: string | null
+  /** Whether there are numbers: they come from GitHub. */
+  numbers?: boolean
+}) {
+  return (
+    <header className="flex flex-col gap-3 print:hidden">
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
+        <h1 className="text-heading">Auauah</h1>
+        {login && <p className="text-body-sm text-muted-foreground">GitHub as {login}</p>}
+      </div>
+      {numbers && (
+        <Tabs
+          label="Views"
+          open={open}
+          tabs={[
+            { id: 'home', label: 'Bots', href: '#home' },
+            { id: 'metrics', label: 'Your numbers', href: '#metrics' },
+          ]}
+        />
+      )}
+    </header>
   )
 }
 

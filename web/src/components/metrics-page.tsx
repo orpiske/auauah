@@ -12,6 +12,7 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { Tabs } from '@/components/tabs'
 import { WeekBars } from '@/components/week-bars'
 import { relative } from '@/lib/format'
 import {
@@ -25,21 +26,22 @@ import {
   type Report,
   type Row,
 } from '@/lib/metrics'
-import { formatMetrics } from '@/lib/metrics-place'
+import { formatMetrics, type MetricsPlace, type View } from '@/lib/metrics-place'
 import { cn } from '@/lib/utils'
 
 /** The person's own numbers for a week. It prints as a report. */
-export function MetricsPage({ week }: { week: string | null }) {
+export function MetricsPage({ place }: { place: MetricsPlace }) {
+  const { week, view } = place
   const { data, error } = useQuery(metricsQuery(week))
   const report = data?.report
   return (
     <>
-      <Header metrics={data ?? null} week={week} />
+      <Header metrics={data ?? null} place={place} />
       {error && <Notice>Your numbers cannot be read: {error.message}.</Notice>}
       {data?.error && <Notice>GitHub cannot be read: {data.error}.</Notice>}
       {data === null && <Notice>The settings turn GitHub off, so there are no numbers.</Notice>}
       {report ? (
-        <ReportView report={report} />
+        <ReportView report={report} view={view} />
       ) : (
         !error && data !== null && <Reading metrics={data} />
       )}
@@ -47,22 +49,20 @@ export function MetricsPage({ week }: { week: string | null }) {
   )
 }
 
-function Header({ metrics, week }: { metrics: Metrics | null; week: string | null }) {
+function Header({ metrics, place }: { metrics: Metrics | null; place: MetricsPlace }) {
   const report = metrics?.report
   const weeks = metrics?.weeks ?? []
-  const open = report?.id ?? week ?? ''
+  const open = report?.id ?? place.week ?? ''
   return (
     <div className="flex flex-wrap items-end justify-between gap-x-4 gap-y-3">
       <div>
-        <a href="#home" className="text-body-sm text-primary hover:underline print:hidden">
-          Back to your bots
-        </a>
-        <h1 className="text-heading">Your numbers</h1>
-        <p className="text-body-sm text-muted-foreground">
-          {report ? `${report.label}${report.so_far ? ', so far' : ''}` : 'What got finished'}
-          {metrics?.read_at && (
-            <span className="print:hidden">. GitHub read {relative(metrics.read_at)}</span>
-          )}
+        <h2 className="text-heading">
+          <span className="hidden print:inline">Your numbers, </span>
+          {report ? report.label : 'What got finished'}
+        </h2>
+        <p className="text-body-sm text-muted-foreground print:hidden">
+          {report?.so_far && 'So far. '}
+          {metrics?.read_at && `GitHub read ${relative(metrics.read_at)}`}
         </p>
       </div>
       {report && (
@@ -71,7 +71,7 @@ function Header({ metrics, week }: { metrics: Metrics | null; week: string | nul
             aria-label="Week"
             value={open}
             onChange={(event) => {
-              window.location.hash = formatMetrics(event.target.value)
+              window.location.hash = formatMetrics(event.target.value, place.view)
             }}
             className={cn(
               'max-w-full rounded-md border border-border bg-card px-2.5 py-1 text-label font-normal pointer-coarse:py-2.5',
@@ -116,7 +116,54 @@ function Reading({ metrics }: { metrics?: Metrics }) {
   )
 }
 
-function ReportView({ report }: { report: Report }) {
+/** One tab of the report. The others only print. */
+function Panel({ open, children }: { open: boolean; children: ReactNode }) {
+  return <div className={cn('flex-col gap-6 print:flex', open ? 'flex' : 'hidden')}>{children}</div>
+}
+
+function ReportView({ report, view }: { report: Report; view: View }) {
+  const { projects, bots, look } = report
+  const tab = (id: View, label: string, count?: number) => ({
+    id,
+    label,
+    count,
+    href: formatMetrics(report.id, id),
+  })
+  const tabs = [
+    tab('overview', 'Overview'),
+    tab('numbers', 'All numbers'),
+    ...(projects.length ? [tab('projects', 'Projects')] : []),
+    ...(bots.length ? [tab('bots', 'Bots')] : []),
+    ...(look.length ? [tab('look', 'Worth a look', look.length)] : []),
+  ]
+  // Another week may not have the tab that was open.
+  const open = tabs.some(({ id }) => id === view) ? view : 'overview'
+  return (
+    <>
+      <Tabs label="Your numbers" tabs={tabs} open={open} />
+      <Panel open={open === 'overview'}>
+        <Overview report={report} />
+      </Panel>
+      <Panel open={open === 'numbers'}>
+        <AllNumbers report={report} />
+      </Panel>
+      <Panel open={open === 'projects'}>
+        <Projects projects={projects} />
+      </Panel>
+      <Panel open={open === 'bots'}>
+        <Bots bots={bots} />
+      </Panel>
+      <Panel open={open === 'look'}>
+        <WorthALook look={look} />
+      </Panel>
+      <Panel open={open === 'numbers'}>
+        <HowItWasCounted notes={report.notes} />
+      </Panel>
+    </>
+  )
+}
+
+function Overview({ report }: { report: Report }) {
   const row = (id: string) => report.rows.find((r) => r.id === id)
   const tiles = ['touches', 'one_round', 'review_wait', 'bot_wait', 'own_time']
   const large = tiles.map(row).filter((r) => r !== undefined)
@@ -144,11 +191,6 @@ function ReportView({ report }: { report: Report }) {
           read={(week) => week.touches_per_merge}
         />
       </div>
-      <AllNumbers report={report} />
-      <Projects projects={report.projects} />
-      <Bots bots={report.bots} />
-      <WorthALook look={report.look} />
-      <HowItWasCounted notes={report.notes} />
     </>
   )
 }
