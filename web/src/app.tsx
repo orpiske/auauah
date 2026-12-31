@@ -2,12 +2,15 @@ import { useQuery } from '@tanstack/react-query'
 import { useCallback, useEffect, type ReactNode } from 'react'
 import { FleetTable } from '@/components/fleet-table'
 import { NeedsYou } from '@/components/needs-you'
+import { MetricsPage } from '@/components/metrics-page'
+import { Notice } from '@/components/notice'
 import { GoingStale, YourMove } from '@/components/pull-list'
 import { ThreadList } from '@/components/thread-list'
 import { cardId, Tiles } from '@/components/tiles'
 import { WorkList } from '@/components/work-list'
 import { Skeleton } from '@/components/ui/skeleton'
 import { fleetQuery, type Fleet } from '@/lib/fleet'
+import { useMetricsPlace } from '@/lib/metrics-place'
 import { goTo, NOWHERE, usePlace } from '@/lib/place'
 import { tiles } from '@/lib/summary'
 import { showInTab } from '@/lib/tab'
@@ -17,12 +20,27 @@ export function App() {
   const { data: fleet, isError } = useQuery(fleetQuery)
   const waiting = fleet?.attention.length ?? 0
   useEffect(() => showInTab(waiting), [waiting])
+  const numbers = useMetricsPlace()
   const login = fleet?.github?.login
+  if (numbers) {
+    return (
+      <Main>
+        <MetricsPage week={numbers.week} />
+      </Main>
+    )
+  }
   return (
-    <main className="mx-auto flex w-full max-w-content flex-col gap-6 px-(--layout-gutter) py-8">
-      <div className="flex items-baseline justify-between gap-4">
+    <Main>
+      <div className="flex flex-wrap items-baseline justify-between gap-x-4 gap-y-1">
         <h1 className="text-heading">Auauah</h1>
-        {login && <p className="text-body-sm text-muted-foreground">GitHub as {login}</p>}
+        {fleet?.github && (
+          <p className="flex gap-4 text-body-sm text-muted-foreground">
+            {login && <span>GitHub as {login}</span>}
+            <a href="#metrics" className="text-primary hover:underline">
+              Your numbers
+            </a>
+          </p>
+        )}
       </div>
       {isError && (
         <Notice>Auauah is not answering. {fleet && 'This page shows what it knew last.'}</Notice>
@@ -39,6 +57,14 @@ export function App() {
       ) : (
         !isError && <Skeleton className="h-64" />
       )}
+    </Main>
+  )
+}
+
+function Main({ children }: { children: ReactNode }) {
+  return (
+    <main className="mx-auto flex w-full max-w-content flex-col gap-6 px-(--layout-gutter) py-8">
+      {children}
     </main>
   )
 }
@@ -89,16 +115,5 @@ function Dashboard({ fleet }: { fleet: Fleet }) {
       )}
       <FleetTable bots={fleet.bots} />
     </>
-  )
-}
-
-function Notice({ children }: { children: ReactNode }) {
-  return (
-    <p
-      role="alert"
-      className="rounded-md border border-warning/40 bg-warning/10 px-4 py-3 text-body-sm"
-    >
-      {children}
-    </p>
   )
 }

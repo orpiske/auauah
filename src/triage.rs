@@ -20,6 +20,7 @@ use futures::{StreamExt, TryStreamExt, stream};
 use issues::Issue;
 pub use model::Suggestion;
 use model::{Model, Verdict};
+pub(crate) use report::plain;
 use rules::{Known, SetAside};
 pub use store::Answer;
 

@@ -2,11 +2,12 @@
 
 use crate::{
     fleet::{Fleet, FleetView},
+    metrics::{Asked, Metrics, MetricsView, Period},
     triage::{Answer, Board, BoardView, Suggestion},
 };
 use axum::{
     Json, Router,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{StatusCode, header},
     response::{Html, IntoResponse, Response},
     routing::{delete, get, post},
@@ -26,8 +27,13 @@ const NOT_BUILT: &str = "<!doctype html><title>Auauah</title><h1>Auauah</h1>\
 <p>The page was not built into this binary. Run <code>make web</code>, then build \
 it again. The API at <code>/api/fleet</code> works.</p>";
 
-/// `board` has the suggestions, when the settings list projects.
-pub fn router(fleet: Arc<Fleet>, board: Option<Arc<Board>>) -> Router {
+/// `board` has the suggestions, when the settings list projects, and
+/// `metrics` the person's numbers, unless the settings turn GitHub off.
+pub fn router(
+    fleet: Arc<Fleet>,
+    board: Option<Arc<Board>>,
+    metrics: Option<Arc<Metrics>>,
+) -> Router {
     let suggestions = Router::new()
         .route("/", get(suggestions))
         .route("/look", post(look))
@@ -35,10 +41,15 @@ pub fn router(fleet: Arc<Fleet>, board: Option<Arc<Board>>) -> Router {
         .route("/labels", post(apply))
         .route("/hidden", delete(show_again))
         .with_state(board);
+    let metrics = Router::new()
+        .route("/", get(numbers))
+        .route("/report.md", get(report))
+        .with_state(metrics);
     Router::new()
         .route("/", get(index))
         .route("/api/fleet", get(view))
         .nest("/api/triage", suggestions)
+        .nest("/api/metrics", metrics)
         .route("/{*path}", get(file))
         .with_state(fleet)
 }
@@ -113,6 +124,42 @@ async fn apply(State(board): BoardState, Json(it): Json<Agreed>) -> Result<Statu
 async fn show_again(State(board): BoardState) -> Result<StatusCode, Failed> {
     board.map(|b| b.show_again()).transpose()?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+type MetricsState = State<Option<Arc<Metrics>>>;
+
+async fn numbers(
+    State(metrics): MetricsState,
+    Query(asked): Query<Asked>,
+) -> Result<Json<Option<MetricsView>>, Failed> {
+    let Some(metrics) = metrics else {
+        return Ok(Json(None));
+    };
+    Ok(Json(Some(metrics.view(&asked).await?)))
+}
+
+/// The report as a file.
+async fn report(
+    State(metrics): MetricsState,
+    Query(asked): Query<Asked>,
+) -> Result<Response, Failed> {
+    let period = Period::asked(&asked)?.unwrap_or_else(Period::last_week);
+    let report = match metrics {
+        Some(metrics) => metrics.report(period).await?,
+        None => None,
+    };
+    let Some(report) = report else {
+        return Ok((StatusCode::NOT_FOUND, "GitHub was not read yet").into_response());
+    };
+    let name = format!("attachment; filename=\"auauah-{}.md\"", period.first);
+    let headers = [
+        (
+            header::CONTENT_TYPE,
+            "text/markdown; charset=utf-8".to_owned(),
+        ),
+        (header::CONTENT_DISPOSITION, name),
+    ];
+    Ok((headers, report.markdown()).into_response())
 }
 
 /// What went wrong, such as a full disk or a refusal by GitHub.

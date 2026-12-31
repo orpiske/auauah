@@ -1,6 +1,7 @@
 //! The settings file, `auauah.yaml`. It is optional: without it Auauah shows
 //! the bots `amaru-bot` knows on this machine.
 
+use crate::metrics::Hours;
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{
@@ -33,9 +34,12 @@ pub struct Settings {
     /// Minutes between two looks at the issues for the page; 0 to look only
     /// when asked.
     pub triage_minutes: u64,
-    /// Where the suggestions are kept: next to the settings file, with the
+    /// Where the suggestions and the metrics are kept: next to the settings file, with the
     /// same name, unless it is set.
     pub database: Option<PathBuf>,
+    /// The person's working hours, Monday to Friday, such as `09:00-17:00`:
+    /// the metrics then also count the waits in them alone.
+    pub working_hours: Option<String>,
 }
 
 /// A repository whose issues need suggestions.
@@ -170,6 +174,7 @@ impl Default for Settings {
             prompt: None,
             triage_minutes: 60,
             database: None,
+            working_hours: None,
         }
     }
 }
@@ -216,6 +221,7 @@ impl Settings {
                 );
             }
         }
+        self.hours()?;
         self.check_triage()
     }
 
@@ -253,6 +259,10 @@ impl Settings {
             Some(path) => std::fs::read_to_string(path)
                 .with_context(|| format!("cannot read the prompt {}", path.display())),
         }
+    }
+
+    pub(crate) fn hours(&self) -> Result<Option<Hours>> {
+        self.working_hours.as_deref().map(str::parse).transpose()
     }
 
     pub const fn poll_interval(&self) -> Duration {
@@ -299,6 +309,7 @@ mod tests {
             "projects: [{repo: amaru-light}]",
             "projects: [{repo: o/a/b}]",
             "projects: [{repo: o/a}, {repo: O/a}]",
+            "working_hours: 9 to 5",
             "model: {url: localhost, name: m}",
             "model: {url: 'http://x', name: ''}",
         ] {

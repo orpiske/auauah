@@ -1,6 +1,7 @@
 use anyhow::{Context, Result, bail};
 use auauah::{
     fleet::Fleet,
+    metrics::{self, Asked, Metrics, Period},
     settings::Settings,
     triage::{Board, Scope, Triager},
     web,
@@ -35,6 +36,13 @@ enum Command {
         #[arg(long = "issue", value_name = "NUMBER")]
         only: Vec<u64>,
     },
+    /// Print a report about your own numbers, in Markdown: what got merged,
+    /// how much of your attention it took and how long others waited for
+    /// you. Without a period, it is about last week.
+    Report {
+        #[command(flatten)]
+        period: Asked,
+    },
     /// Print the prompt for the model, to start your own from.
     Prompt,
 }
@@ -60,6 +68,7 @@ async fn main() -> Result<()> {
         Some(Command::Triage { repos, limit, only }) => {
             triage(settings, &repos, &Scope { limit, only }).await
         }
+        Some(Command::Report { period }) => report(settings, &period).await,
         Some(Command::Prompt) => {
             print!("{}", settings.prompt_text()?);
             Ok(())
@@ -95,9 +104,19 @@ async fn triage(settings: Settings, repos: &[String], scope: &Scope) -> Result<(
     Ok(())
 }
 
+async fn report(settings: Settings, asked: &Asked) -> Result<()> {
+    let period = Period::asked(asked)?.unwrap_or_else(Period::last_week);
+    eprintln!("Reading GitHub. The first time takes a few minutes.");
+    let report = Box::pin(metrics::once(settings, period)).await?;
+    let report = report.context("the settings turn GitHub off (github.enabled)")?;
+    print!("{}", report.markdown());
+    Ok(())
+}
+
 async fn serve(settings: Settings) -> Result<()> {
     let listen = settings.listen;
     let fleet = Fleet::new(settings.clone())?;
+    let metrics = Metrics::new(settings.clone(), Arc::clone(&fleet))?;
     let board = Board::new(settings, Arc::clone(&fleet))?;
     let listener = tokio::net::TcpListener::bind(listen)
         .await
@@ -108,7 +127,10 @@ async fn serve(settings: Settings) -> Result<()> {
     if let Some(board) = &board {
         tasks.spawn(Arc::clone(board).watch());
     }
-    axum::serve(listener, web::router(fleet, board))
+    if let Some(metrics) = &metrics {
+        tasks.spawn(Arc::clone(metrics).watch());
+    }
+    axum::serve(listener, web::router(fleet, board, metrics))
         .with_graceful_shutdown(async {
             // Without the signal handler, the system's default ends the process.
             let _ = tokio::signal::ctrl_c().await;

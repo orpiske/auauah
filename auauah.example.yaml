@@ -67,6 +67,10 @@
 # click "Look again". The model gets only new and changed issues.
 # triage_minutes: 60
 
-# Where the suggestions and your answers are kept: next to this file, with the
+# Your working hours, Monday to Friday, in the time zone of Auauah's machine.
+# With them, your numbers also tell how long a review waited in these hours.
+# working_hours: 09:00-17:00
+
+# Where the suggestions, your answers and your numbers are kept: next to this file, with the
 # same name, unless you set it.
 # database: auauah.db

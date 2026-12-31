@@ -139,7 +139,7 @@ fn link(issue: &Issue) -> String {
 
 /// Text of other people or of the model on one line, without links, HTML or
 /// what a terminal acts on.
-fn plain(text: &str) -> String {
+pub fn plain(text: &str) -> String {
     let words: Vec<&str> = text.split_whitespace().collect();
     let mut plain = String::with_capacity(text.len());
     for c in words.join(" ").chars().filter(|c| !c.is_control()) {

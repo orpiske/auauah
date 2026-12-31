@@ -391,7 +391,7 @@ pub fn key(url: &str) -> Option<String> {
 }
 
 /// `owner/name#42` for the page of an issue or a pull request.
-fn reference(url: &str) -> Option<String> {
+pub fn reference(url: &str) -> Option<String> {
     key(url)?;
     let (_, rest) = url.split_once("://")?;
     let parts: Vec<&str> = rest.split('/').collect();
