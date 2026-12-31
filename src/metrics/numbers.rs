@@ -6,12 +6,28 @@ use super::{
     pulls::Pull,
 };
 use chrono::{DateTime, TimeDelta, Utc};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap, HashSet};
 
 /// What the person does on one pull request within this time is one touch.
 const TOUCH: TimeDelta = TimeDelta::minutes(10);
+/// Between what a batch did on GitHub and the note about it, at most.
+const NOTED: TimeDelta = TimeDelta::minutes(2);
 /// How long after a merge a fix of it counts as rework.
 const REWORK: TimeDelta = TimeDelta::days(14);
+
+/// What Auauah did on a pull request because the person merged many at once.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Done {
+    pub batch: i64,
+    /// When the person asked for the batch.
+    pub asked_at: DateTime<Utc>,
+    /// A merge, else an approval.
+    pub is_merge: bool,
+    pub at: DateTime<Utc>,
+}
+
+/// What batches did, by pull request.
+pub type Batches = HashMap<String, Vec<Done>>;
 
 /// Seconds that things took.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -111,6 +127,7 @@ pub struct Source<'a> {
     pub login: &'a str,
     pub pulls: &'a [Pull],
     pub hours: Option<Hours>,
+    pub batches: &'a Batches,
 }
 
 impl Numbers {
@@ -173,29 +190,54 @@ impl<'a> Source<'a> {
         })
     }
 
-    /// How often the person turned to `pull` in the period.
-    fn touches(&self, pull: &Pull, period: Period) -> usize {
+    /// How often the person turned to something in the period. A batch counts
+    /// once, however many it merged, when the person asked for it.
+    fn touches(&self, period: Period) -> usize {
+        let mut clicked = HashSet::new();
+        let mut count = 0;
+        for pull in self.pulls.iter().filter(|p| !p.is_update()) {
+            let mut last: Option<DateTime<Utc>> = None;
+            for (at, is_merge) in self.acts(pull) {
+                if let Some(done) = self.in_batch(pull, at, is_merge) {
+                    if period.has(done.asked_at) {
+                        clicked.insert(done.batch);
+                    }
+                } else if period.has(at) {
+                    count += usize::from(last.is_none_or(|last| at - last > TOUCH));
+                    last = Some(at);
+                }
+            }
+        }
+        count + clicked.len()
+    }
+
+    /// When the person did something on `pull`, and whether that merged it.
+    fn acts(&self, pull: &Pull) -> Vec<(DateTime<Utc>, bool)> {
         let reviews = pull.reviews_by(self.login).filter(|r| !r.marked);
         let merge = pull
             .merged_at
             .filter(|_| pull.merged_by.as_deref() == Some(self.login));
         let all = reviews.map(|r| r.at).chain(pull.comments.iter().copied());
-        let mut all: Vec<_> = all.chain(merge).filter(|at| period.has(*at)).collect();
+        let mut all: Vec<_> = all
+            .map(|at| (at, false))
+            .chain(merge.map(|at| (at, true)))
+            .collect();
         all.sort_unstable();
-        let mut last: Option<DateTime<Utc>> = None;
-        let mut count = 0;
-        for at in all {
-            count += usize::from(last.is_none_or(|last| at - last > TOUCH));
-            last = Some(at);
-        }
-        count
+        all
+    }
+
+    /// The batch that did what happened on `pull` at `at`, if one did.
+    fn in_batch(&self, pull: &Pull, at: DateTime<Utc>, is_merge: bool) -> Option<&'a Done> {
+        let done = self.batches.get(&pull.reference)?.iter();
+        // Auauah notes it when GitHub has answered.
+        let mut same = done.filter(|d| d.is_merge == is_merge && (d.at - at).abs() <= NOTED);
+        same.next()
     }
 
     pub fn numbers(&self, period: Period, bots: Option<BotNumbers>) -> Numbers {
         let (updates, merged): (Vec<_>, Vec<_>) =
             self.merged(period).into_iter().partition(|p| p.is_update());
         let (own, others): (Vec<_>, Vec<_>) = merged.iter().partition(|p| self.is_own(p));
-        let people = self.pulls.iter().filter(|p| !p.is_update());
         let refused = |p: &Pull| p.reviews.iter().any(|r| r.state == "changes_requested");
         let mut numbers = Numbers {
             merged_own: own.len(),
@@ -203,7 +245,7 @@ impl<'a> Source<'a> {
             merged_updates: updates.len(),
             own: to_merge(&own),
             others: to_merge(&others),
-            touches: people.map(|p| self.touches(p, period)).sum(),
+            touches: self.touches(period),
             one_round: Share::of(&own, |p| !refused(p)),
             ai: Share::of(&merged, |p| p.ai),
             rework: Share::of(&merged, |p| self.repaired_by(p).is_some()),
@@ -327,12 +369,59 @@ mod tests {
     }
 
     fn numbers(pulls: &[Pull]) -> Numbers {
+        with_batches(pulls, &Batches::new())
+    }
+
+    fn with_batches(pulls: &[Pull], batches: &Batches) -> Numbers {
         let source = Source {
             login: "me",
             pulls,
             hours: None,
+            batches,
         };
         source.numbers(week(), None)
+    }
+
+    /// Approved and merged by a batch at `minutes`.
+    fn by_batch(number: u64, by: &str, minutes: i64) -> Pull {
+        let mut pull = merged(pull(number, by), minutes + 1, "me");
+        pull.reviews = vec![review(minutes, "me", "approved", false)];
+        pull
+    }
+
+    /// The batch that did it, which the person asked for at `asked`.
+    fn batch(pulls: &[Pull], asked: i64) -> Batches {
+        let done = |at, is_merge| Done {
+            batch: 1,
+            asked_at: self::at(asked),
+            is_merge,
+            at,
+        };
+        let each = pulls.iter().map(|p| {
+            let all = vec![
+                done(p.reviews[0].at, false),
+                done(p.merged_at.unwrap(), true),
+            ];
+            (p.reference.clone(), all)
+        });
+        each.collect()
+    }
+
+    #[test]
+    fn a_batch_is_one_touch() {
+        let mut pulls = [by_batch(1, "ann", 1), by_batch(2, "bob", 40)];
+        assert_eq!(numbers(&pulls).touches, 2);
+        let together = batch(&pulls, 0);
+        assert_eq!(with_batches(&pulls, &together).touches, 1);
+        // It counts when the person asked for it.
+        let before = batch(&pulls, -7 * 24 * 60);
+        assert_eq!(with_batches(&pulls, &before).touches, 0);
+        // What the person did there by hand counts as before.
+        pulls[1].comments = vec![at(20)];
+        assert_eq!(with_batches(&pulls, &together).touches, 2);
+        // Updates make no touches, in a batch or not.
+        let updates = [by_batch(3, "dependabot[bot]", 1)];
+        assert_eq!(with_batches(&updates, &batch(&updates, 0)).touches, 0);
     }
 
     #[test]

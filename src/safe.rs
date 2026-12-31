@@ -4,7 +4,7 @@
 mod queue;
 mod read;
 mod rules;
-mod store;
+pub(crate) mod store;
 
 use self::{
     queue::{Batch, BatchView},

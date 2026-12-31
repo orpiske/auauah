@@ -2,7 +2,14 @@
 //! which is read again only when one changed, and what the bots said about
 //! the weeks that are over.
 
-use super::{Read, bots::Insights, period::Period, pulls::Pull};
+use super::{
+    Read,
+    bots::Insights,
+    numbers::{Batches, Done},
+    period::Period,
+    pulls::Pull,
+};
+use crate::safe::store::SCHEMA as BATCHES;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Utc};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -52,8 +59,11 @@ impl Store {
                 .with_context(|| format!("cannot open the database {}", path.display()))?,
         };
         db.busy_timeout(PATIENCE)?;
-        db.execute_batch(SCHEMA)
-            .context("cannot set up the database")?;
+        // The batches are noted by another part, which may not have run yet.
+        for schema in [SCHEMA, BATCHES] {
+            db.execute_batch(schema)
+                .context("cannot set up the database")?;
+        }
         Ok(Self { db: Mutex::new(db) })
     }
 
@@ -113,6 +123,31 @@ impl Store {
         rows.map(|row| Ok(serde_json::from_str(&row?)?)).collect()
     }
 
+    /// What was approved and merged together.
+    pub fn batches(&self) -> Result<Batches> {
+        let db = self.lock();
+        let mut found = db.prepare(
+            "SELECT p.reference, p.batch, b.at, p.action = 'merged', p.at
+             FROM merge_batch_pulls p JOIN merge_batches b ON b.id = p.batch
+             WHERE p.action IN ('approved', 'merged')",
+        )?;
+        let rows = found.query_map([], |r| {
+            let done = Done {
+                batch: r.get(1)?,
+                asked_at: r.get(2)?,
+                is_merge: r.get(3)?,
+                at: r.get(4)?,
+            };
+            Ok((r.get::<_, String>(0)?, done))
+        })?;
+        let mut batches = Batches::new();
+        for row in rows {
+            let (reference, done) = row?;
+            batches.entry(reference).or_default().push(done);
+        }
+        Ok(batches)
+    }
+
     pub fn save_insights(&self, bot: &str, period: Period, said: &Insights) -> Result<()> {
         self.lock().execute(
             "INSERT OR REPLACE INTO metric_bots (bot, first, last, insights)
@@ -135,5 +170,30 @@ impl Store {
             Ok((bot, serde_json::from_str(&said)?))
         })
         .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::safe::store::{Action, Store as Noted};
+
+    #[test]
+    fn reads_what_the_batches_noted() {
+        let folder = tempfile::tempdir().unwrap();
+        let file = folder.path().join("auauah.db");
+        let store = Store::open(Some(&file)).unwrap();
+        assert!(store.batches().unwrap().is_empty());
+        let noted = Noted::open(Some(&file)).unwrap();
+        let batch = noted.start().unwrap();
+        for action in [Action::Approved, Action::Merged, Action::AskedForRebase] {
+            noted.note(batch, "o/a#1", "abc", action).unwrap();
+        }
+        let batches = store.batches().unwrap();
+        // A request for a rebase is not a merge or an approval.
+        let done = &batches["o/a#1"];
+        let kinds: Vec<_> = done.iter().map(|d| (d.batch, d.is_merge)).collect();
+        assert_eq!(kinds, [(batch, false), (batch, true)]);
+        assert!(done.iter().all(|d| d.at >= d.asked_at));
     }
 }

@@ -13,7 +13,7 @@ use std::{
 /// Other parts of Auauah write to the same file.
 const PATIENCE: Duration = Duration::from_secs(5);
 
-const SCHEMA: &str = "
+pub const SCHEMA: &str = "
 CREATE TABLE IF NOT EXISTS merge_batches (id INTEGER PRIMARY KEY, at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS merge_batch_pulls (
     batch INTEGER NOT NULL REFERENCES merge_batches (id),
