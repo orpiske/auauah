@@ -14,14 +14,15 @@ export function ListCard({
   /** What to say in place of an empty list. */
   empty: string | null
   footer?: string | null
-  onClose: () => void
+  /** None for a list that is always open. */
+  onClose?: (() => void) | undefined
   children: ReactNode
 }) {
   return (
     <Card>
       <CardHeader className="flex-row items-baseline justify-between pb-4">
         <CardTitle>{title}</CardTitle>
-        <CloseButton onClick={onClose} />
+        {onClose && <CloseButton onClick={onClose} />}
       </CardHeader>
       {empty ? (
         <p className="border-t border-border p-5 text-body-sm text-muted-foreground">{empty}</p>

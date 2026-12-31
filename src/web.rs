@@ -3,6 +3,7 @@
 use crate::{
     fleet::{Fleet, FleetView},
     metrics::{Asked, Metrics, MetricsView, Period},
+    safe::{Chosen, Safe, SafeView},
     triage::{Answer, Board, BoardView, Suggestion},
 };
 use axum::{
@@ -28,11 +29,13 @@ const NOT_BUILT: &str = "<!doctype html><title>Auauah</title><h1>Auauah</h1>\
 it again. The API at <code>/api/fleet</code> works.</p>";
 
 /// `board` has the suggestions, when the settings list projects, and
-/// `metrics` the person's numbers, unless the settings turn GitHub off.
+/// `metrics` the person's numbers and `safe` what can be merged at once, unless
+/// the settings turn GitHub off.
 pub fn router(
     fleet: Arc<Fleet>,
     board: Option<Arc<Board>>,
     metrics: Option<Arc<Metrics>>,
+    safe: Option<Arc<Safe>>,
 ) -> Router {
     let suggestions = Router::new()
         .route("/", get(suggestions))
@@ -45,11 +48,17 @@ pub fn router(
         .route("/", get(numbers))
         .route("/report.md", get(report))
         .with_state(metrics);
+    let safe = Router::new()
+        .route("/", get(safe_ones))
+        .route("/look", post(look_for_safe))
+        .route("/batch", post(merge).delete(end))
+        .with_state(safe);
     Router::new()
         .route("/", get(index))
         .route("/api/fleet", get(view))
         .nest("/api/triage", suggestions)
         .nest("/api/metrics", metrics)
+        .nest("/api/safe", safe)
         .route("/{*path}", get(file))
         .with_state(fleet)
 }
@@ -124,6 +133,60 @@ async fn apply(State(board): BoardState, Json(it): Json<Agreed>) -> Result<Statu
 async fn show_again(State(board): BoardState) -> Result<StatusCode, Failed> {
     board.map(|b| b.show_again()).transpose()?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+type SafeState = State<Option<Arc<Safe>>>;
+
+/// What the person agreed to merge.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Batch {
+    pulls: Vec<Chosen>,
+}
+
+/// Stop the merges that run, or forget those that are over.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct End {
+    stop: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Nothing {}
+
+async fn safe_ones(State(safe): SafeState) -> Json<Option<SafeView>> {
+    Json(safe.map(|s| s.view()))
+}
+
+async fn look_for_safe(State(safe): SafeState, Json(Nothing {}): Json<Nothing>) -> StatusCode {
+    let Some(safe) = safe else {
+        return StatusCode::NOT_FOUND;
+    };
+    safe.look();
+    StatusCode::ACCEPTED
+}
+
+async fn merge(State(safe): SafeState, Json(batch): Json<Batch>) -> Response {
+    let Some(safe) = safe else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    match safe.merge(&batch.pulls) {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(e) => (StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    }
+}
+
+async fn end(State(safe): SafeState, Json(end): Json<End>) -> StatusCode {
+    let Some(safe) = safe else {
+        return StatusCode::NOT_FOUND;
+    };
+    if end.stop {
+        safe.stop();
+    } else {
+        safe.close();
+    }
+    StatusCode::NO_CONTENT
 }
 
 type MetricsState = State<Option<Arc<Metrics>>>;
