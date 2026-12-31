@@ -41,8 +41,10 @@ test('the counts of a week that is not over are not compared', () => {
   expect(change(row({}), true)).not.toBeNull()
 })
 
-test('the address keeps the week', () => {
-  expect(parseMetrics(formatMetrics('2026-W52'))).toEqual({ week: '2026-W52' })
-  expect(parseMetrics('#metrics?week=nope')).toEqual({ week: null })
+test('the address keeps the week and the tab', () => {
+  const place = { week: '2026-W52', view: 'projects' } as const
+  expect(parseMetrics(formatMetrics(place.week, place.view))).toEqual(place)
+  expect(formatMetrics(null)).toBe('#metrics')
+  expect(parseMetrics('#metrics?week=nope&view=nope')).toEqual({ week: null, view: 'overview' })
   expect(parseMetrics('#work')).toBeNull()
 })

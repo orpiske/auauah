@@ -108,7 +108,7 @@ Run `auauah prompt > triage.md`, edit the file and set `prompt: triage.md`.
 
 ## Your numbers
 
-**Your numbers**, at the top of the page, tells how much got finished in a week
+The tab **Your numbers** tells how much got finished in a week
 and how much of your attention it took. The first number is the touches per merged pull
 request: your reviews, comments, merges and answers to bots, divided by the
 pull requests merged. Next to it are how long others and the bots waited for you, how many
