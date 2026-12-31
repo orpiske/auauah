@@ -348,7 +348,8 @@ function HowItWasCounted({ notes }: { notes: string[] }) {
       <ul className="flex list-disc flex-col gap-1.5 py-4 pr-5 pl-9 text-body-sm text-muted-foreground">
         <li>
           A touch is a review, a comment, a merge or an answer to a bot. What you do on one pull
-          request within 10 minutes is one touch. What says that an AI wrote it is none.
+          request within 10 minutes is one touch, and so is a batch of merges. What says that an AI
+          wrote it is none.
         </li>
         <li>
           Waits and times are medians, with nights and weekends. “Usual” is the median of the four

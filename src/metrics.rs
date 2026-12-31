@@ -204,9 +204,11 @@ impl Metrics {
         let mut notes = read.left.warnings;
         notes.extend(too_old(period, read.since));
         let pulls = self.store.pulls(&read.login)?;
+        let batches = self.store.batches()?;
         let source = Source {
             login: &read.login,
             pulls: &pulls,
+            batches: &batches,
             hours: self.settings.hours()?,
         };
         let count = if period.is_week() { USUAL } else { 1 };

@@ -103,7 +103,7 @@ impl Report {
         out.push_str(
             "\n## How it was counted\n\n\
              - A touch is a review, a comment, a merge or an answer to a bot. What you do on one pull \
-             request within 10 minutes is one touch. What says that an AI wrote it is none.\n\
+             request within 10 minutes is one touch, and so is a batch of merges. What says that an AI wrote it is none.\n\
              - Waits and times are medians, with nights and weekends. \"Usual\" is the median of the \
              four weeks before.\n\
              - Rework is a merged pull request that a fix or a revert names within 14 days.\n\

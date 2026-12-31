@@ -151,7 +151,8 @@ pull requests needed a second round or a later fix, and what the bots cost.
 
 Agents often work under your account. Auauah leaves out of your touches every
 review and comment with a note that an AI wrote it, and counts the reviews
-apart. One without such a note counts as yours.
+apart. One without such a note counts as yours. A batch of **Safe to merge** is
+one touch, however many it merges.
 
 Auauah counts your own pull requests anywhere, those that you reviewed or
 commented on, and what you merged in the `projects` of `auauah.yaml`. It
