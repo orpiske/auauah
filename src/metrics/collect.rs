@@ -19,9 +19,11 @@ const PER_PAGE: usize = 100;
 const PAGES: usize = 10;
 /// Histories read at the same time.
 const AT_ONCE: usize = 4;
-/// Requests an hour that are left to the rest of Auauah, and to what else
-/// uses the person's account.
-const RESERVE: u64 = 1500;
+/// Histories read in an hour at most: the bots and whatever else signs in as
+/// the person share GitHub's limit of 5,000 requests.
+const MOST: usize = 1000;
+/// Requests an hour that are left to the others in any case.
+const RESERVE: u64 = 2500;
 /// Characters of a problem that a warning tells.
 const REASON: usize = 200;
 
@@ -148,12 +150,12 @@ impl<'a> Collector<'a> {
             done += 1;
             on(Progress { done, total });
             match answer {
-                Ok(Some(left)) if left < RESERVE && done < total => {
+                Err(e) => problems.push(e),
+                Ok(left) if done < total && enough(done, left) => {
                     warnings.push(later(total - done));
                     break;
                 }
                 Ok(_) => {}
-                Err(e) => problems.push(e),
             }
         }
         let missing = problems.len();
@@ -179,9 +181,27 @@ impl<'a> Collector<'a> {
     }
 }
 
+/// Whether the rest waits for the next hour, given the requests `left`.
+fn enough(done: usize, left: Option<u64>) -> bool {
+    done >= MOST || left.is_some_and(|left| left < RESERVE)
+}
+
 fn later(count: usize) -> String {
     format!(
         "The history of {count} pull requests is still to be read: Auauah leaves some of \
          GitHub's hourly limit to others and goes on in the next hour."
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_read_leaves_requests_to_others() {
+        assert!(!enough(1, Some(RESERVE)));
+        assert!(enough(1, Some(RESERVE - 1)));
+        assert!(enough(MOST, Some(5_000)));
+        assert!(!enough(MOST - 1, None));
+    }
 }

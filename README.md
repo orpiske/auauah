@@ -119,11 +119,14 @@ review and comment with a note that an AI wrote it, and counts the reviews
 apart. One without such a note counts as yours.
 
 Auauah counts your own pull requests anywhere, those that you reviewed or
-commented on, and what you merged in the `projects` of `auauah.yaml`. The first
-read of GitHub takes a few minutes, and more than an hour for thousands of pull
-requests, as GitHub limits how much it answers. After that Auauah looks once an
-hour and reads only what changed. The bots need a version of Amaru Light with
-`/api/insights`.
+commented on, and what you merged in the `projects` of `auauah.yaml`. It
+reads at most 1,000 pull requests an hour, the newest first, so the first read
+of thousands takes some hours. After that Auauah looks once an hour and reads
+only what changed. The bots need a version of Amaru Light with `/api/insights`.
+
+GitHub takes 5,000 requests an hour from your account, and everything that signs
+in as you shares them: Auauah, `gh` and the bots that use your token. When they
+are used up, Auauah says when it goes on, and asks nothing until then.
 
 The page prints as a report, and **Download as Markdown** gives the same as a
 file. So does the command, for last week unless you say otherwise:
