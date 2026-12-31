@@ -4,8 +4,14 @@
 use super::Kind;
 use crate::github::{GitHub, Thread};
 use anyhow::{Context, Result};
+use chrono::{DateTime, Utc};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+/// Checks on one page, the most GitHub gives.
+const PER_PAGE: usize = 100;
+/// Pages of checks read at most, so that a wrong answer ends.
+const PAGES: usize = 20;
 
 #[derive(Clone, Debug, Default, Deserialize)]
 pub struct User {
@@ -19,6 +25,23 @@ struct Details {
     /// `dirty` for a conflict, `clean` when nothing keeps it from a merge.
     mergeable_state: String,
     requested_reviewers: Vec<User>,
+    /// `open` or `closed`.
+    state: String,
+    merged: bool,
+    additions: u64,
+    deletions: u64,
+    created_at: Option<DateTime<Utc>>,
+}
+
+/// What the checks of the newest commit say.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Checks {
+    /// None ran, or all of them were skipped.
+    None,
+    Running,
+    Failed,
+    /// The names of those that passed.
+    Passed(BTreeSet<String>),
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -95,14 +118,14 @@ impl Facts {
         let page = [("per_page", "100".to_owned())];
         let commit = format!("{repo}/commits/{}", self.details.head.sha);
         let comments = format!("{pull}/comments");
-        let (runs, status) = (format!("{commit}/check-runs"), format!("{commit}/status"));
-        let ((comments, _), (runs, _), (status, _)) = tokio::try_join!(
+        let status = format!("{commit}/status");
+        let ((comments, _), runs, (status, _)) = tokio::try_join!(
             github.get(token, &comments, &page),
-            github.get::<CheckRuns>(token, &runs, &page),
+            check_runs(github, token, &commit),
             github.get::<Statuses>(token, &status, &page),
         )?;
         self.comments = comments;
-        self.runs = runs.check_runs;
+        self.runs = runs;
         self.statuses = status.statuses;
         Ok(())
     }
@@ -155,6 +178,71 @@ impl Facts {
         runs.map(|r| r.name.as_str())
             .chain(statuses.map(|s| s.context.as_str()))
             .collect()
+    }
+
+    /// What all the checks say together. Only a clear success passes.
+    pub fn checks(&self) -> Checks {
+        let good = |c: &str| matches!(c, "success" | "neutral" | "skipped");
+        let mut runs = self.runs.iter().filter_map(|r| r.conclusion.as_deref());
+        let bad = |s: &Status| !matches!(s.state.as_str(), "success" | "pending");
+        if !runs.all(good) || self.statuses.iter().any(bad) {
+            return Checks::Failed;
+        }
+        if self.checks_run() {
+            return Checks::Running;
+        }
+        let runs = self.runs.iter();
+        let runs = runs.filter(|r| r.conclusion.as_deref() == Some("success"));
+        let passed: BTreeSet<String> = runs
+            .map(|r| r.name.clone())
+            .chain(self.statuses.iter().map(|s| s.context.clone()))
+            .collect();
+        if passed.is_empty() {
+            Checks::None
+        } else {
+            Checks::Passed(passed)
+        }
+    }
+
+    pub fn sha(&self) -> &str {
+        &self.details.head.sha
+    }
+
+    pub const fn is_merged(&self) -> bool {
+        self.details.merged
+    }
+
+    pub fn is_open(&self) -> bool {
+        self.details.state == "open"
+    }
+
+    /// What GitHub says about a merge, such as `clean` or `blocked`.
+    pub fn mergeable(&self) -> &str {
+        &self.details.mergeable_state
+    }
+
+    /// Lines added and removed.
+    pub const fn lines(&self) -> u64 {
+        self.details.additions + self.details.deletions
+    }
+
+    pub const fn created_at(&self) -> Option<DateTime<Utc>> {
+        self.details.created_at
+    }
+
+    /// Whether a reviewer waits for something: changes, or an answer to the
+    /// last word in a thread, which is not of `login`.
+    pub fn is_discussed(&self, login: &str) -> bool {
+        let verdicts = self.verdicts();
+        let mut verdicts = verdicts.values();
+        verdicts.any(|r| r.state == "CHANGES_REQUESTED") || self.unanswered(login) > 0
+    }
+
+    /// Whether `login` approved the newest commit.
+    pub fn is_approved_by(&self, login: &str) -> bool {
+        let verdicts = self.verdicts();
+        let own = verdicts.get(login);
+        own.is_some_and(|r| r.state == "APPROVED" && self.is_current(r))
     }
 
     fn checks_run(&self) -> bool {
@@ -277,6 +365,36 @@ fn place(thread: &Thread) -> Option<(String, &str)> {
     Some((format!("/repos/{repo}"), number))
 }
 
+/// All the checks of `commit`: one that is not seen may have failed.
+async fn check_runs(github: &GitHub, token: &str, commit: &str) -> Result<Vec<CheckRun>> {
+    let path = format!("{commit}/check-runs");
+    let mut all = Vec::new();
+    for page in 1..=PAGES {
+        let query = [
+            ("per_page", PER_PAGE.to_string()),
+            ("page", page.to_string()),
+        ];
+        let (runs, _) = github.get::<CheckRuns>(token, &path, &query).await?;
+        let last = runs.check_runs.len() < PER_PAGE;
+        all.extend(runs.check_runs);
+        if last {
+            break;
+        }
+    }
+    Ok(all)
+}
+
+/// Read only the pull request itself, without its reviews and checks.
+pub async fn outline(github: &GitHub, token: &str, thread: &Thread) -> Result<Facts> {
+    let (repo, number) = place(thread).context("not a pull request")?;
+    let pull = format!("{repo}/pulls/{number}");
+    let (details, _) = github.get::<Details>(token, &pull, &[]).await?;
+    Ok(Facts {
+        details,
+        ..Facts::default()
+    })
+}
+
 /// Read what decides whose move it is. The checks and the comments matter
 /// only for the person's own pull requests.
 pub async fn facts(github: &GitHub, token: &str, thread: &Thread, own: bool) -> Result<Facts> {
@@ -323,7 +441,7 @@ mod tests {
             details: Details {
                 head: Head { sha: "new".into() },
                 mergeable_state: mergeable_state.into(),
-                requested_reviewers: Vec::new(),
+                ..Details::default()
             },
             reviews,
             ..Facts::default()
@@ -365,6 +483,27 @@ mod tests {
         approved.runs = vec![run(None)];
         assert_eq!(approved.own("me"), None);
         assert_eq!(pull("clean", vec![]).own("me"), None);
+    }
+
+    #[test]
+    fn only_a_clear_success_of_every_check_passes() {
+        let checks = |conclusions: &[Option<&str>]| {
+            let mut facts = pull("clean", vec![]);
+            facts.runs = conclusions.iter().map(|c| run(*c)).collect();
+            facts.checks()
+        };
+        assert_eq!(checks(&[]), Checks::None);
+        assert_eq!(checks(&[Some("skipped")]), Checks::None);
+        assert_eq!(checks(&[Some("success"), None]), Checks::Running);
+        assert_eq!(checks(&[None, Some("cancelled")]), Checks::Failed);
+        let passed = Checks::Passed(BTreeSet::from(["lint".to_owned()]));
+        assert_eq!(checks(&[Some("success"), Some("neutral")]), passed);
+        let mut old = pull("clean", vec![]);
+        old.statuses = vec![Status {
+            context: "ci".into(),
+            state: "error".into(),
+        }];
+        assert_eq!(old.checks(), Checks::Failed);
     }
 
     #[test]

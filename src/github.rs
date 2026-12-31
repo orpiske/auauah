@@ -14,7 +14,7 @@ use crate::settings::GitHubSettings;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
 use reqwest::{
-    RequestBuilder, Response, StatusCode,
+    Method, RequestBuilder, Response, StatusCode,
     header::{ETAG, HeaderMap, IF_NONE_MATCH},
 };
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
@@ -35,6 +35,8 @@ const PER_PAGE: usize = 50;
 const PAGES: usize = 4;
 /// Pull requests of one search, the most GitHub gives at once.
 const FOUND: usize = 100;
+/// Pages of one search, the most GitHub gives.
+const FOUND_PAGES: usize = 10;
 
 /// The bot that has a ticket for each issue or pull request, by `key`.
 pub type Taken = BTreeMap<String, String>;
@@ -255,14 +257,40 @@ impl GitHub {
         filter: &str,
         order: &str,
     ) -> Result<Vec<Thread>> {
+        self.search_page(token, filter, order, 1).await
+    }
+
+    /// Like `search`, for the page `page` of what it finds.
+    async fn search_page(
+        &self,
+        token: &str,
+        filter: &str,
+        order: &str,
+        page: usize,
+    ) -> Result<Vec<Thread>> {
         let query = [
             ("q", format!("is:open is:pr archived:false {filter}")),
             ("sort", "updated".to_owned()),
             ("order", order.to_owned()),
             ("per_page", FOUND.to_string()),
+            ("page", page.to_string()),
         ];
         let (search, _) = self.get::<Search>(token, "/search/issues", &query).await?;
         Ok(search.items.into_iter().map(Thread::from).collect())
+    }
+
+    /// Like `search`, newest first, for all that GitHub's search gives.
+    pub(crate) async fn search_all(&self, token: &str, filter: &str) -> Result<Vec<Thread>> {
+        let mut all = Vec::new();
+        for page in 1..=FOUND_PAGES {
+            let found = self.search_page(token, filter, "desc", page).await?;
+            let last = found.len() < FOUND;
+            all.extend(found);
+            if last {
+                break;
+            }
+        }
+        Ok(all)
     }
 
     /// The unread notifications, the newest first, and how long GitHub asks
@@ -380,6 +408,20 @@ impl GitHub {
         send_with(request, &pass, path).await
     }
 
+    /// Change something at `path`.
+    pub(crate) async fn change(
+        &self,
+        method: Method,
+        token: &str,
+        path: &str,
+        body: &serde_json::Value,
+    ) -> Result<()> {
+        let api = self.settings.api.trim_end_matches('/');
+        let request = self.http.request(method, format!("{api}{path}")).json(body);
+        Box::pin(self.send(request, token, path)).await?;
+        Ok(())
+    }
+
     /// Add `label` to an issue. A label that the repository does not have is
     /// an error: GitHub would create it.
     pub(crate) async fn add_label(&self, repo: &str, number: u64, label: &str) -> Result<()> {
@@ -388,13 +430,10 @@ impl GitHub {
         self.get::<serde_json::Value>(&token, &found, &[])
             .await
             .with_context(|| format!("cannot find the label {label} in {repo}"))?;
-        let api = self.settings.api.trim_end_matches('/');
         let path = format!("/repos/{repo}/issues/{number}/labels");
-        let request = self.http.post(format!("{api}{path}"));
-        let request = request.json(&serde_json::json!({ "labels": [label] }));
-        let sent = self.send(request, &token, &path).await;
-        sent.with_context(|| format!("cannot add the label {label}"))?;
-        Ok(())
+        let body = serde_json::json!({ "labels": [label] });
+        let sent = self.change(Method::POST, &token, &path, &body).await;
+        sent.with_context(|| format!("cannot add the label {label}"))
     }
 
     /// What to show, given the bots' tickets.

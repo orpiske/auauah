@@ -49,6 +49,8 @@
 #     skip: [epic, needs-human, "amaru:hold", "amaru:blocked", "amaru:working"]
 #     # In place of the stale_days of github.
 #     stale_days: 30
+#     # People whose small documentation changes are safe here, besides safe.people.
+#     people: [ann]
 #   # These are the default labels: needs-implementation, needs-analysis and epic.
 #   - repo: wanaku-ai/wanaku
 #   - repo: apache/camel
@@ -72,6 +74,17 @@
 # Minutes between two looks at the issues for the page; 0 to look only when you
 # click "Look again". The model gets only new and changed issues.
 # triage_minutes: 60
+
+# What the tab Pull requests offers to merge at once: small updates by Dependabot,
+# and small documentation changes by you and by people you know.
+# safe:
+#   # The GitHub logins of these people. Nobody is on the list at first.
+#   people: [ann, bob]
+#   # Look in all the repositories of these people and organizations, besides
+#   # your own ones and the projects above.
+#   owners: [wanaku-ai]
+#   # Lines that a documentation change may add and remove, counted together.
+#   doc_lines: 10
 
 # Your working hours, Monday to Friday, in the time zone of Auauah's machine.
 # With them, your numbers also tell how long a review waited in these hours.
