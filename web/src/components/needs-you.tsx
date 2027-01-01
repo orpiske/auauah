@@ -11,6 +11,7 @@ import {
 } from 'lucide-react'
 import { ListCard } from '@/components/list-card'
 import type { Item, Kind } from '@/lib/fleet'
+import { linkOf } from '@/lib/links'
 import { heading, relative } from '@/lib/format'
 
 const ICONS: Record<Kind, LucideIcon> = {
@@ -45,8 +46,7 @@ function Row({ item }: { item: Item }) {
   return (
     <li>
       <a
-        // A bot that cannot be reached has no page.
-        href={item.url || undefined}
+        href={linkOf(item)}
         target="_blank"
         rel="noreferrer"
         className="flex items-start gap-3 px-5 py-3 hover:bg-muted/60"

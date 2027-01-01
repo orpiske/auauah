@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { WebToken } from '@/components/web-token'
+import { BotControls, Problem } from '@/components/bot-controls'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -13,8 +13,9 @@ import {
 import { NewBot } from '@/components/new-bot'
 import { PullFirst } from '@/components/pull-first'
 import { SmallButton } from '@/components/ui/small-button'
-import { useStart, type Bot, type Machine, type Status } from '@/lib/fleet'
+import { useAction, type Bot, type Machine, type Status } from '@/lib/fleet'
 import { relative, stateLabel, version } from '@/lib/format'
+import { fullName, pageOf } from '@/lib/links'
 import { groups, type Group } from '@/lib/machines'
 
 const STATUS: Record<
@@ -28,8 +29,13 @@ const STATUS: Record<
   offline: { label: 'Not answering', tone: 'destructive' },
   connecting: { label: 'Connecting', tone: 'muted' },
   starting: { label: 'Starting', tone: 'info' },
+  stopping: { label: 'Stopping', tone: 'info' },
+  restarting: { label: 'Restarting', tone: 'info' },
   stopped: { label: 'Stopped', tone: 'muted' },
 }
+
+/** Without a page to open now, and with nothing to stop. */
+const DOWN = new Set<Status>(['stopped', 'starting', 'stopping', 'restarting'])
 
 export function FleetTable({ bots, machines }: { bots: Bot[]; machines: Machine[] }) {
   const parts = groups(bots, machines)
@@ -99,7 +105,7 @@ function Row({ bot }: { bot: Bot }) {
       <TableCell>
         <Name bot={bot} />
         <div className="text-label font-normal text-muted-foreground">{bot.repos.join(', ')}</div>
-        {bot.url && bot.status !== 'stopped' && bot.status !== 'starting' && <WebToken bot={bot} />}
+        {!DOWN.has(bot.status) && <BotControls bot={bot} />}
         <div className="mt-1 sm:hidden">
           <Work bot={bot} />
         </div>
@@ -124,11 +130,10 @@ function Row({ bot }: { bot: Bot }) {
 }
 
 function Name({ bot }: { bot: Bot }) {
-  if (!bot.url || bot.status === 'stopped' || bot.status === 'starting')
-    return <span className="font-medium">{bot.name}</span>
+  if (!bot.url || DOWN.has(bot.status)) return <span className="font-medium">{bot.name}</span>
   return (
     <a
-      href={bot.url}
+      href={pageOf(fullName(bot))}
       target="_blank"
       rel="noreferrer"
       className="font-medium text-primary hover:underline"
@@ -148,7 +153,10 @@ function Work({ bot }: { bot: Bot }) {
     )
   }
   if (bot.status === 'stopped') return <StartBot bot={bot} />
-  if (bot.status === 'starting') {
+  if (bot.status === 'stopping') {
+    return <span className="text-muted-foreground">It gets 30 seconds to end its work.</span>
+  }
+  if (bot.status === 'starting' || bot.status === 'restarting') {
     return (
       <span className="text-muted-foreground">
         It can take some minutes when its image has to be downloaded.
@@ -163,7 +171,7 @@ function Work({ bot }: { bot: Bot }) {
       {bot.working.map((ticket) => (
         <li key={ticket.id}>
           <a
-            href={`${bot.url}/#/tickets/${ticket.id}`}
+            href={pageOf(fullName(bot), `/tickets/${ticket.id}`)}
             target="_blank"
             rel="noreferrer"
             className="hover:underline"
@@ -180,10 +188,10 @@ function Work({ bot }: { bot: Bot }) {
 }
 
 function StartBot({ bot }: { bot: Bot }) {
-  const start = useStart()
+  const start = useAction('start')
   const [pull, setPull] = useState(false)
   const { name, host } = bot
-  const problem = start.error?.message ?? bot.error
+  const problem = start.error?.message ?? bot.problem
   return (
     <div className="flex flex-col items-start gap-1.5">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
@@ -199,11 +207,7 @@ function StartBot({ bot }: { bot: Bot }) {
       {bot.image && (
         <p className="text-label font-normal break-all text-muted-foreground">{bot.image}</p>
       )}
-      {problem && (
-        <p role="alert" className="text-label font-normal whitespace-pre-line text-destructive">
-          {problem}
-        </p>
-      )}
+      {problem && <Problem text={problem} />}
     </div>
   )
 }

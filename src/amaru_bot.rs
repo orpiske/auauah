@@ -11,6 +11,8 @@ use tokio::{process::Command, sync::Mutex};
 const TIMEOUT: Duration = Duration::from_secs(60);
 /// A start may have to download the bot's image first.
 const START_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// A bot has 30 seconds to end its work.
+const STOP_TIMEOUT: Duration = Duration::from_secs(120);
 /// How much of what a failed command says is shown: the reason comes last,
 /// after the progress of a download.
 const LAST_LINES: usize = 4;
@@ -96,15 +98,27 @@ impl Machine {
         self.run(&["token", bot]).await
     }
 
-    /// Start the bot, and wait until it runs. `pull` gets the newest image
-    /// first; without it, only a missing image is downloaded. Without `image`,
-    /// the config file of `amaru-bot` names it.
-    pub async fn start(&self, bot: &str, image: Option<&str>, pull: bool) -> Result<()> {
+    /// Start the bot, or restart it when it runs, and wait until it runs.
+    /// `pull` gets the newest image first; without it, only a missing image is
+    /// downloaded. Without `image`, the config file of `amaru-bot` names it.
+    pub async fn start(
+        &self,
+        bot: &str,
+        restart: bool,
+        image: Option<&str>,
+        pull: bool,
+    ) -> Result<()> {
         let _turn = self.start_turn.lock().await;
-        let mut args = vec!["run", bot];
+        let mut args = vec![if restart { "restart" } else { "run" }, bot];
         args.extend(image.iter().flat_map(|image| ["--image", *image]));
         args.extend(pull.then_some("--pull"));
         self.command(&args, START_TIMEOUT).await?;
+        Ok(())
+    }
+
+    /// Stop the bot, also while another one starts.
+    pub async fn stop(&self, bot: &str) -> Result<()> {
+        self.command(&["stop", bot], STOP_TIMEOUT).await?;
         Ok(())
     }
 
