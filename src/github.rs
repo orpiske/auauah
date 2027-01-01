@@ -1,11 +1,15 @@
 //! What waits for the person on GitHub, read as that person: unread
 //! notifications, their open pull requests and the reviews asked of them.
 
+mod app;
 #[cfg(test)]
 mod asking;
 mod budget;
 
-use self::budget::{Budget, Limited, is_search};
+use self::{
+    app::{App, Pass},
+    budget::{Budget, Limited, is_search},
+};
 use crate::settings::GitHubSettings;
 use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, Utc};
@@ -89,6 +93,8 @@ pub struct GitHub {
     settings: GitHubSettings,
     http: reqwest::Client,
     budget: Arc<Budget>,
+    /// What reads in place of the person, where it can.
+    app: Option<App>,
     state: Mutex<State>,
 }
 
@@ -163,10 +169,14 @@ impl GitHub {
         let http = reqwest::Client::builder()
             .timeout(TIMEOUT)
             .user_agent("auauah");
+        let http = http.build().context("cannot set up the HTTP client")?;
+        let app = settings.app.as_ref();
+        let app = app.map(|app| App::new(app, http.clone(), &settings.api));
         Ok(Self {
+            app: app.transpose()?,
             budget: Budget::of(&settings.api),
             settings,
-            http: http.build().context("cannot set up the HTTP client")?,
+            http,
             state: Mutex::default(),
         })
     }
@@ -323,27 +333,57 @@ impl GitHub {
         Ok((answer.context("cannot read GitHub's answer")?, headers))
     }
 
-    /// Ask for `path`. What GitHub answered before comes back when it did not
-    /// change, which does not count towards the person's limit.
+    /// Ask for `path` as the app where it can read that, else as the person.
     async fn ask(
         &self,
         token: &str,
         path: &str,
         query: &[(&str, String)],
     ) -> Result<(Arc<[u8]>, HeaderMap)> {
+        let person = Pass {
+            who: BuildHasherDefault::<DefaultHasher>::default()
+                .hash_one(token)
+                .to_string(),
+            token: token.to_owned(),
+            budget: Arc::clone(&self.budget),
+        };
+        let Some(app) = &self.app else {
+            return self.read(&person, path, query).await;
+        };
+        let Some(pass) = Box::pin(app.pass(path)).await? else {
+            return self.read(&person, path, query).await;
+        };
+        let refused = match self.read(&pass, path, query).await {
+            Err(e) if app::is_closed(&e) => e,
+            answer => return answer,
+        };
+        let answer = self.read(&person, path, query).await?;
+        let status = refused.downcast_ref::<Refusal>().map(|r| r.status);
+        if status == Some(StatusCode::UNAUTHORIZED) {
+            app.forget().await;
+        } else {
+            app.close(path).await;
+        }
+        Ok(answer)
+    }
+
+    /// Read `path` with `pass`. What GitHub answered before comes back when it did not
+    /// change, which does not count towards the limit.
+    async fn read(
+        &self,
+        pass: &Pass,
+        path: &str,
+        query: &[(&str, String)],
+    ) -> Result<(Arc<[u8]>, HeaderMap)> {
         // Each account sees something else.
-        let asked = (token, path, query);
-        let asked = format!(
-            "{path} {}",
-            BuildHasherDefault::<DefaultHasher>::default().hash_one(asked)
-        );
-        let last = self.budget.last(&asked);
+        let asked = format!("{} {path} {query:?}", pass.who);
+        let last = pass.budget.last(&asked);
         let api = self.settings.api.trim_end_matches('/');
         let mut request = self.http.get(format!("{api}{path}")).query(query);
         if let Some((mark, _)) = &last {
             request = request.header(IF_NONE_MATCH, mark);
         }
-        let response = Box::pin(self.send(request, token, path)).await?;
+        let response = Box::pin(send_with(request, pass, path)).await?;
         let headers = response.headers().clone();
         if let Some((_, same)) = last.filter(|_| response.status() == StatusCode::NOT_MODIFIED) {
             return Ok((same, headers));
@@ -353,25 +393,19 @@ impl GitHub {
         let mark = headers.get(ETAG).and_then(|mark| mark.to_str().ok());
         // Histories are long, and only read again after a change.
         if let Some(mark) = mark.filter(|_| !path.ends_with("/timeline") && !is_search(path)) {
-            self.budget.keep(asked, mark.to_owned(), Arc::clone(&body));
+            pass.budget.keep(asked, mark.to_owned(), Arc::clone(&body));
         }
         Ok((body, headers))
     }
 
-    /// Send `request` for `path` when it is its turn. All requests go through
-    /// here, so that they share one budget.
+    /// Send `request` for `path` as the person.
     async fn send(&self, request: RequestBuilder, token: &str, path: &str) -> Result<Response> {
-        self.budget.turn(path).await?;
-        let sent = Box::pin(send(request, token, path)).await;
-        match &sent {
-            Ok(response) => self.budget.note(path, response.headers()),
-            Err(e) => {
-                if let Some(limited) = e.downcast_ref::<Limited>() {
-                    self.budget.refused(path, *limited);
-                }
-            }
-        }
-        sent
+        let pass = Pass {
+            token: token.to_owned(),
+            who: String::new(),
+            budget: Arc::clone(&self.budget),
+        };
+        send_with(request, &pass, path).await
     }
 
     /// Change something at `path`.
@@ -570,6 +604,22 @@ fn comment(subject: &Subject) -> String {
     let url = subject.latest_comment_url.as_deref().unwrap_or_default();
     url.split_once("/issues/comments/")
         .map_or_else(String::new, |(_, id)| format!("#issuecomment-{id}"))
+}
+
+/// Send `request` for `path` when it is its turn. All requests of an account
+/// go through here, so that they share one budget.
+async fn send_with(request: RequestBuilder, pass: &Pass, path: &str) -> Result<Response> {
+    pass.budget.turn(path).await?;
+    let sent = Box::pin(send(request, &pass.token, path)).await;
+    match &sent {
+        Ok(response) => pass.budget.note(path, response.headers()),
+        Err(e) => {
+            if let Some(limited) = e.downcast_ref::<Limited>() {
+                pass.budget.refused(path, *limited);
+            }
+        }
+    }
+    sent
 }
 
 /// Send `request` for `path`; an answer that is not a success is an error.

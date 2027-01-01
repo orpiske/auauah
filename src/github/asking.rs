@@ -4,7 +4,7 @@ use super::GitHub;
 use crate::{
     fleet::Fleet,
     metrics::Metrics,
-    settings::{GitHubSettings, Settings},
+    settings::{AppSettings, GitHubSettings, Settings},
 };
 use axum::{
     Json, Router,
@@ -103,4 +103,117 @@ async fn stops_asking_once_the_limit_is_reached() {
         );
     }
     assert_eq!(asked.full.load(Relaxed), 1);
+}
+
+/// Who asked for what, in order.
+type Log = Arc<std::sync::Mutex<Vec<String>>>;
+
+/// The app is installed at `o`, and may not read the checks.
+async fn answer_app(State(log): State<Log>, request: Request) -> Response {
+    let who = request.headers()["authorization"].to_str().unwrap();
+    let who = match who {
+        "Bearer t" => "person",
+        "Bearer app" => "app",
+        _ => "sign-in",
+    };
+    let path = request.uri().path().to_owned();
+    log.lock().unwrap().push(format!("{who} {path}"));
+    let body = match path.as_str() {
+        "/app/installations" => json!([
+            { "id": 1, "account": { "login": "old" }, "suspended_at": "2026-01-01T00:00:00Z" },
+            { "id": 2, "account": { "login": "O" }, "suspended_at": null },
+        ]),
+        "/app/installations/2/access_tokens" => json!({ "token": "app" }),
+        path if who == "app" && path.ends_with("/check-runs") => {
+            return (StatusCode::FORBIDDEN, Json(json!({ "message": "no" }))).into_response();
+        }
+        path if path.ends_with("/labels/gone") => return StatusCode::NOT_FOUND.into_response(),
+        _ => json!({}),
+    };
+    Json(body).into_response()
+}
+
+async fn with_app() -> (GitHub, Log) {
+    let log = Log::default();
+    let app = Router::new()
+        .fallback(answer_app)
+        .with_state(Arc::clone(&log));
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let api = format!("http://{}", listener.local_addr().unwrap());
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let key = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/src/github/testdata/not-a-secret.pem"
+    );
+    let settings = GitHubSettings {
+        token: Some("t".into()),
+        app: Some(AppSettings {
+            client_id: "Iv1".into(),
+            key: key.into(),
+        }),
+        api,
+        ..GitHubSettings::default()
+    };
+    (GitHub::new(settings).unwrap(), log)
+}
+
+async fn read(github: &GitHub, path: &str) -> anyhow::Result<()> {
+    github.get::<serde_json::Value>("t", path, &[]).await?;
+    Ok(())
+}
+
+fn drain(log: &Log) -> Vec<String> {
+    std::mem::take(&mut *log.lock().unwrap())
+}
+
+#[tokio::test]
+async fn the_app_reads_and_the_person_acts() {
+    let (github, log) = with_app().await;
+    for path in [
+        "/repos/o/a/pulls/7",
+        "/repos/other/b/pulls/8",
+        "/user",
+        "/repos/o/a",
+    ] {
+        read(&github, path).await.unwrap();
+    }
+    let expected = [
+        "sign-in /app/installations",
+        "sign-in /app/installations/2/access_tokens",
+        "app /repos/o/a/pulls/7",
+        // Someone else's repository, where the app cannot be installed.
+        "app /repos/other/b/pulls/8",
+        "person /user",
+        "person /repos/o/a",
+    ];
+    assert_eq!(drain(&log), expected);
+    github.add_label("o/a", 7, "bug").await.unwrap();
+    let expected = [
+        "app /repos/o/a/labels/bug",
+        "person /repos/o/a/issues/7/labels",
+    ];
+    assert_eq!(drain(&log), expected);
+}
+
+#[tokio::test]
+async fn the_person_reads_what_the_app_may_not() {
+    let (github, log) = with_app().await;
+    read(&github, "/repos/o/a/pulls/7").await.unwrap();
+    drain(&log);
+    for commit in [1, 2] {
+        let path = format!("/repos/o/a/commits/{commit}/check-runs");
+        read(&github, &path).await.unwrap();
+    }
+    // The app is not asked again.
+    let expected = [
+        "app /repos/o/a/commits/1/check-runs",
+        "person /repos/o/a/commits/1/check-runs",
+        "person /repos/o/a/commits/2/check-runs",
+    ];
+    assert_eq!(drain(&log), expected);
+    // What nobody finds is an error, and says nothing about the app.
+    for _ in 0..2 {
+        assert!(read(&github, "/repos/o/a/labels/gone").await.is_err());
+    }
+    assert_eq!(drain(&log).len(), 4);
 }

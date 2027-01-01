@@ -1,4 +1,4 @@
-//! What GitHub lets the person's account ask. All parts of Auauah share it:
+//! What GitHub lets an account ask. All parts of Auauah share it:
 //! an answer that did not change costs nothing, searches wait for their turn,
 //! and once the limit is reached nobody asks until it resets.
 
@@ -34,7 +34,7 @@ impl fmt::Display for Limited {
         let at = self.until.with_timezone(&Local).format("%H:%M");
         write!(
             f,
-            "GitHub's limit of requests for your account is used up. Auauah goes on at {at}"
+            "GitHub's limit of requests is used up. Auauah goes on at {at}"
         )
     }
 }
@@ -101,7 +101,8 @@ pub struct Budget {
     state: Mutex<State>,
 }
 
-/// One for each GitHub, which is one but for the tests.
+/// One for each account that asks: the person, and each place where the app is
+/// installed.
 static BUDGETS: LazyLock<Mutex<HashMap<String, Arc<Budget>>>> = LazyLock::new(Mutex::default);
 
 pub fn is_search(path: &str) -> bool {
@@ -109,10 +110,10 @@ pub fn is_search(path: &str) -> bool {
 }
 
 impl Budget {
-    /// The budget that everyone who asks the GitHub at `api` shares.
-    pub fn of(api: &str) -> Arc<Self> {
+    /// The budget that everyone who asks as `account` shares.
+    pub fn of(account: &str) -> Arc<Self> {
         let mut budgets = BUDGETS.lock().unwrap_or_else(PoisonError::into_inner);
-        Arc::clone(budgets.entry(api.to_owned()).or_default())
+        Arc::clone(budgets.entry(account.to_owned()).or_default())
     }
 
     fn lock(&self) -> MutexGuard<'_, State> {

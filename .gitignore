@@ -4,3 +4,4 @@
 /auauah.yaml
 *.tsbuildinfo
 /auauah.db
+/*.pem
