@@ -1,7 +1,7 @@
 //! The page and the JSON API it reads.
 
 use crate::{
-    fleet::{Fleet, FleetView, Wanted},
+    fleet::{Action, Fleet, FleetView, Wanted},
     metrics::{Asked, Metrics, MetricsView, Period},
     safe::{Chosen, Safe, SafeView},
     triage::{Answer, Board, BoardView, Suggestion},
@@ -9,7 +9,7 @@ use crate::{
 use axum::{
     Json, Router,
     extract::{Path, Query, State},
-    http::{StatusCode, header},
+    http::{HeaderMap, StatusCode, header},
     response::{Html, IntoResponse, Response},
     routing::{delete, get, post},
 };
@@ -57,7 +57,10 @@ pub fn router(
         .route("/", get(index))
         .route("/api/fleet", get(view))
         .route("/api/fleet/start", post(start))
+        .route("/api/fleet/stop", post(stop_bot))
+        .route("/api/fleet/restart", post(restart))
         .route("/api/fleet/token", get(token))
+        .route("/open", get(open))
         .nest("/api/triage", suggestions)
         .nest("/api/metrics", metrics)
         .nest("/api/safe", safe)
@@ -246,26 +249,56 @@ async fn view(State(fleet): State<Arc<Fleet>>) -> Json<FleetView> {
     Json(fleet.view())
 }
 
-async fn start(State(fleet): State<Arc<Fleet>>, Json(wanted): Json<Wanted>) -> Response {
-    match fleet.start(wanted) {
+type FleetState = State<Arc<Fleet>>;
+
+async fn start(State(fleet): FleetState, Json(wanted): Json<Wanted>) -> Response {
+    act(&fleet, Action::Start, wanted)
+}
+
+async fn stop_bot(State(fleet): FleetState, Json(wanted): Json<Wanted>) -> Response {
+    act(&fleet, Action::Stop, wanted)
+}
+
+async fn restart(State(fleet): FleetState, Json(wanted): Json<Wanted>) -> Response {
+    act(&fleet, Action::Restart, wanted)
+}
+
+fn act(fleet: &Arc<Fleet>, action: Action, wanted: Wanted) -> Response {
+    match fleet.act(action, wanted) {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(e) => (StatusCode::CONFLICT, format!("{e:#}")).into_response(),
     }
 }
 
+/// A bot by its name over all the machines, such as `camel@macmini`, and a
+/// page of it, such as `/tickets/7`.
 #[derive(Deserialize)]
 struct Named {
-    name: String,
-    host: Option<String>,
+    bot: String,
+    #[serde(default)]
+    page: String,
 }
 
 /// The token as plain text. Another site cannot read it: Auauah allows none.
-async fn token(
-    State(fleet): State<Arc<Fleet>>,
-    Query(bot): Query<Named>,
-) -> Result<Response, Failed> {
-    let token = fleet.token(&bot.name, bot.host.as_deref()).await?;
+async fn token(State(fleet): FleetState, Query(it): Query<Named>) -> Result<Response, Failed> {
+    let token = fleet.token(&it.bot).await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], token).into_response())
+}
+
+/// Go to a page of a bot with the bot's token, which signs in there. The
+/// token is read only on the click, and no list of the fleet has it.
+async fn open(
+    State(fleet): FleetState,
+    Query(it): Query<Named>,
+    headers: HeaderMap,
+) -> Result<Response, Failed> {
+    let here = headers.get(header::HOST).and_then(|h| h.to_str().ok());
+    let url = fleet.open(&it.bot, &it.page, here).await?;
+    let headers = [
+        (header::LOCATION, url),
+        (header::CACHE_CONTROL, "no-store".to_owned()),
+    ];
+    Ok((StatusCode::SEE_OTHER, headers).into_response())
 }
 
 async fn index() -> Response {

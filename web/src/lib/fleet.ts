@@ -1,9 +1,10 @@
 import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
-import { reachableFleet } from './links'
 
 export type Status =
   | 'stopped'
   | 'starting'
+  | 'stopping'
+  | 'restarting'
   | 'connecting'
   | 'offline'
   | 'needs_setup'
@@ -29,8 +30,10 @@ export interface Bot {
   /** The settings file lists it: nobody knows the machine. */
   listed: boolean
   status: Status
-  /** Why it does not answer, or could not be started. */
+  /** Why it does not answer. */
   error: string | null
+  /** Why the last start, stop or restart did not work. */
+  problem: string | null
   url: string | null
   /** The one it runs, or that was named for its next start. */
   image: string | null
@@ -127,46 +130,48 @@ export const fleetQuery = queryOptions({
   queryFn: async ({ signal }): Promise<Fleet> => {
     const response = await fetch('/api/fleet', { signal })
     if (!response.ok) throw new Error(`Auauah answered ${response.status}`)
-    return reachableFleet(await response.json(), window.location.hostname)
+    return response.json()
   },
   refetchInterval: 5_000,
   retry: false,
 })
 
-/** A start of a bot. With an image, the bot may be a new one. */
-export interface Start {
+export type Action = 'start' | 'stop' | 'restart'
+
+/** The bot of an action. A start with an image may be of a new one. */
+export interface Wanted {
   name: string
   host: string | null
   /** Get the newest image first. */
-  pull: boolean
+  pull?: boolean
   image?: string
 }
 
-/** Start a bot. The fleet tells how it goes. */
-export function useStart() {
+/** Start, stop or restart a bot. The fleet tells how it goes. */
+export function useAction(action: Action) {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async (start: Start) => {
-      const response = await fetch('/api/fleet/start', {
+    mutationFn: async (wanted: Wanted) => {
+      const response = await fetch(`/api/fleet/${action}`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify(start),
+        body: JSON.stringify(wanted),
       })
       if (!response.ok) {
         throw new Error((await response.text()) || `Auauah answered ${response.status}`)
       }
-      // The button stays busy until the bot is shown as starting.
+      // The button stays busy until the fleet shows what it does.
       await client.invalidateQueries({ queryKey: fleetQuery.queryKey })
     },
   })
 }
 
 /** The token that the page of a bot asks for. It is read only when it is shown. */
-export const tokenQuery = ({ name, host }: Bot) =>
+export const tokenQuery = (bot: string) =>
   queryOptions({
-    queryKey: ['token', host, name],
+    queryKey: ['token', bot],
     queryFn: async ({ signal }): Promise<string> => {
-      const query = new URLSearchParams(host === null ? { name } : { name, host })
+      const query = new URLSearchParams({ bot })
       const response = await fetch(`/api/fleet/token?${query}`, { signal })
       const text = await response.text()
       if (!response.ok) throw new Error(text || `Auauah answered ${response.status}`)

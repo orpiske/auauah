@@ -1,20 +1,18 @@
-import type { Fleet } from './fleet'
+import type { Bot, Item } from './fleet'
 
-const LOOPBACK = /^(https?:\/\/)(127\.\d+\.\d+\.\d+|localhost|\[::1\])(?=[:/]|$)/
+/** What a bot is called over all the machines. */
+export const fullName = ({ name, host }: Pick<Bot, 'name' | 'host'>) =>
+  host === null ? name : `${name}@${host}`
 
-/**
- * An address on Auauah's own machine, as a browser that opened the page at
- * `host` reaches it. `127.0.0.1` there is not the reader's machine.
- */
-export function reachable(url: string, host: string): string {
-  return url.replace(LOOPBACK, (_, scheme: string) => scheme + host)
-}
+/** A link to a page of a bot that also signs in there: Auauah adds the bot's
+ * token when it is opened. */
+export const pageOf = (bot: string, page = '/') => `/open?${new URLSearchParams({ bot, page })}`
 
-/** The fleet with every link to a bot reachable from `host`. */
-export function reachableFleet(fleet: Fleet, host: string): Fleet {
-  return {
-    ...fleet,
-    attention: fleet.attention.map((item) => ({ ...item, url: reachable(item.url, host) })),
-    bots: fleet.bots.map((bot) => ({ ...bot, url: bot.url && reachable(bot.url, host) })),
-  }
+/** Where to act on `item`: a page of its bot, or its pull request. */
+export function linkOf({ bot, kind, url }: Pick<Item, 'bot' | 'kind' | 'url'>): string | undefined {
+  // A bot that cannot be reached has no page.
+  if (!url) return undefined
+  if (kind === 'review') return url
+  const at = url.indexOf('#')
+  return pageOf(bot, at < 0 ? undefined : url.slice(at + 1))
 }

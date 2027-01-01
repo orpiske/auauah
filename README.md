@@ -5,10 +5,11 @@ bots, on one machine or several. It shows what waits for you in any of them (que
 approvals, blocked tickets, pull requests to review, agents to sign in, bots
 that have not answered for 10 minutes) and how each bot is doing.
 
-The page changes only what you ask for with a button: it starts bots, and on
-GitHub it adds a label to an issue, and approves and merges pull requests. Any
-other click opens the bot, or the pull request, where you act. The bots keep
-all their own state, and work the same when Auauah is not running.
+The page changes only what you ask for with a button: it starts, stops and
+restarts bots, and on GitHub it adds a label to an issue, and approves and
+merges pull requests. Any other click opens the bot, or the pull request, where
+you act. The bots keep all their own state, and work the same when Auauah is not
+running.
 
 The top of the page is a row of cards with numbers. A click on one opens its
 list below. The address keeps the open list, so you can bookmark it, and the
@@ -27,7 +28,7 @@ Auauah runs on the machine itself, not in a container. It finds the bots
 through `amaru-bot`, which also gives it each bot's token, so there is
 nothing to set up.
 
-## Start a bot
+## Start, stop and restart a bot
 
 A stopped bot has a **Start** button in the list, on any machine. It does what
 `amaru-bot run <bot>` does there: the bot keeps its port and its data, and gets
@@ -48,8 +49,14 @@ it: set `<bot>.image` in the config for that. To change the image of a stopped
 bot, use **Pull new** with its name. `amaru-bot forget <bot>` takes a bot out of
 the list.
 
-**Web token** under a bot's name shows the token that the bot's own page asks for
-the first time. After **Pull new** it shows by itself for an hour.
+**Restart** and **Stop** are under the name of a bot that runs. They ask first, as
+they interrupt its work. A restart uses the image that the bot runs, and
+**Pull first** gets the newest version of it.
+
+A click on a bot or its tickets opens its own page and signs you in there, when
+the bot's version of Amaru Light takes the token from a link. Otherwise the page
+asks for the token once: **Token** shows it. After **Pull new** it shows by itself
+for an hour.
 
 Whoever can open the page can read these tokens, and can run an image of their
 choice on your machines, with your bot's GitHub token. Auauah cannot start the
@@ -265,8 +272,8 @@ connections from the network too: set `bind = 0.0.0.0` in
 reload, start `auauah`, then `npm run dev` in `web/`.
 
 - `src/amaru_bot.rs` runs `amaru-bot`, here or over SSH; `src/client.rs` reads one bot's API.
-- `src/fleet.rs` keeps the last answer of every bot in memory; `src/fleet/start.rs`
-  starts one.
+- `src/fleet.rs` keeps the last answer of every bot in memory; `src/fleet/actions.rs`
+  starts and stops one, and `src/fleet/open.rs` makes the links to its page.
 - `src/github.rs` reads your GitHub.
 - `src/pulls.rs` finds the pull requests that wait for you and the stale ones;
   `src/pulls/facts.rs` decides what is left to do.

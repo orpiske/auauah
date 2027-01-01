@@ -25,11 +25,12 @@ const DISCOVERY: Duration = Duration::from_secs(30);
 const SILENCE: TimeDelta = TimeDelta::minutes(10);
 const RUNNING: &str = "running";
 
+mod actions;
 mod images;
-mod start;
+mod open;
+use actions::Last;
+pub use actions::{Action, Wanted};
 use images::Images;
-use start::Start;
-pub use start::Wanted;
 
 /// Where a bot is, from `amaru-bot` or the settings file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -57,8 +58,8 @@ struct Bot {
     error: Option<String>,
     /// When the first of the failed reads was.
     failing_since: Option<DateTime<Utc>>,
-    /// The last start from the page.
-    start: Option<Start>,
+    /// What the page did with it last.
+    last_action: Option<Last>,
     /// When the person last started it from an image that they named.
     imaged_at: Option<Instant>,
 }
@@ -72,7 +73,7 @@ impl Bot {
             last: None,
             error: None,
             failing_since: None,
-            start: None,
+            last_action: None,
             imaged_at: None,
         }
     }
@@ -109,6 +110,8 @@ pub enum Status {
     Stopped,
     /// The person started it, and it does not answer yet.
     Starting,
+    Stopping,
+    Restarting,
     /// It has not been read yet.
     Connecting,
     /// It runs and did not answer the newest read.
@@ -129,8 +132,9 @@ pub struct BotView {
     /// The settings file lists it: nobody knows the machine.
     pub listed: bool,
     pub status: Status,
-    /// Why it does not answer, or could not be started.
     pub error: Option<String>,
+    /// Why what the person asked for with a button did not work.
+    pub problem: Option<String>,
     pub url: Option<String>,
     /// The one it runs, or that the person named for its next start.
     pub image: Option<String>,
@@ -358,10 +362,9 @@ impl Fleet {
         }
     }
 
-    /// The token that the page of a bot asks for.
-    pub async fn token(&self, name: &str, host: Option<&str>) -> Result<String> {
-        let label = label(name, host);
-        let Some(bot) = self.lock().bots.get(&label).cloned() else {
+    /// The token that the page of the bot called `label` asks for.
+    pub async fn token(&self, label: &str) -> Result<String> {
+        let Some(bot) = self.lock().bots.get(label).cloned() else {
             bail!("No bot is called {label}");
         };
         if let Some(token) = bot.token {
@@ -369,7 +372,7 @@ impl Fleet {
         }
         let machine = bot.found.machine.and_then(|m| self.machines.get(m));
         let machine = machine.with_context(|| format!("auauah.yaml has no token for {label}"))?;
-        machine.token(name).await
+        machine.token(&bot.name).await
     }
 
     /// The issues and pull requests that the bots have tickets for, and why
@@ -537,9 +540,11 @@ fn merge(bots: &mut BTreeMap<String, Bot>, rows: Vec<Row>, machine: usize, host:
 }
 
 fn status(bot: &Bot) -> Status {
+    if let Some(status) = bot.acts() {
+        return status;
+    }
     // One that no address reaches does not get better with time.
-    let waits = !bot.runs() || (bot.error.is_some() && bot.found.problem.is_none());
-    if waits && bot.starts() {
+    if bot.error.is_some() && bot.found.problem.is_none() && bot.just_started() {
         return Status::Starting;
     }
     if !bot.runs() {
@@ -596,9 +601,8 @@ fn view(bot: &Bot, host: Option<&str>) -> BotView {
         host: host.map(str::to_owned),
         listed: bot.found.machine.is_none(),
         status: status(bot),
-        error: bot
-            .start_error()
-            .map_or_else(|| bot.error.clone(), |e| Some(e.to_owned())),
+        error: bot.error.clone(),
+        problem: bot.failure().map(str::to_owned),
         url: bot.found.url.clone(),
         image: bot.found.image.clone(),
         fresh: bot.is_fresh(),

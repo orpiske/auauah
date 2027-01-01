@@ -1,37 +1,33 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { FOCUS, SmallButton } from '@/components/ui/small-button'
+import { SmallButton } from '@/components/ui/small-button'
 import { copy } from '@/lib/copy'
 import { tokenQuery, type Bot } from '@/lib/fleet'
-import { cn } from '@/lib/utils'
+import { fullName } from '@/lib/links'
 
-/** The token that the page of a bot asks for, shown on a click, and by itself
- * for a bot that was just started from a new image. */
-export function WebToken({ bot }: { bot: Bot }) {
-  // Null until the person shows or hides it.
-  const [chosen, setChosen] = useState<boolean | null>(null)
-  const shown = chosen ?? bot.fresh
+export function TokenButton({
+  bot,
+  shown,
+  onToggle,
+}: {
+  bot: Bot
+  shown: boolean
+  onToggle: () => void
+}) {
   return (
-    <div className="mt-1 flex flex-col items-start gap-1">
-      <button
-        type="button"
-        aria-expanded={shown}
-        aria-label={`${shown ? 'Hide' : 'Show'} the web token of ${bot.name}`}
-        onClick={() => setChosen(!shown)}
-        className={cn(
-          'cursor-pointer text-label font-normal text-primary underline-offset-2 hover:underline pointer-coarse:py-2.5',
-          FOCUS,
-        )}
-      >
-        {shown ? 'Hide web token' : 'Web token'}
-      </button>
-      {shown && <Token bot={bot} />}
-    </div>
+    <SmallButton
+      onClick={onToggle}
+      expanded={shown}
+      label={`${shown ? 'Hide' : 'Show'} the web token of ${bot.name}`}
+    >
+      {shown ? 'Hide token' : 'Token'}
+    </SmallButton>
   )
 }
 
-function Token({ bot }: { bot: Bot }) {
-  const { data: token, error } = useQuery(tokenQuery(bot))
+/** The token that the page of a bot asks for. */
+export function WebToken({ bot }: { bot: Bot }) {
+  const { data: token, error } = useQuery(tokenQuery(fullName(bot)))
   const [copied, setCopied] = useState<boolean | null>(null)
   if (error) {
     return (
