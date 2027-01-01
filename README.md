@@ -5,9 +5,9 @@ bots, on one machine or several. It shows what waits for you in any of them (que
 approvals, blocked tickets, pull requests to review, agents to sign in, bots
 that have not answered for 10 minutes) and how each bot is doing.
 
-The page changes nothing at the bots, and on GitHub only what you ask for
-with a button: it adds a label to an issue, and approves and merges pull
-requests. Any other click opens the bot, or the pull request, where you act. The bots keep all their own state, and work
+The page changes only what you ask for with a button: it starts a bot that is
+stopped, and on GitHub it adds a label to an issue, and approves and merges
+pull requests. Any other click opens the bot, or the pull request, where you act. The bots keep all their own state, and work
 the same when Auauah is not running.
 
 The top of the page is a row of cards with numbers. A click on one opens its
@@ -26,6 +26,17 @@ auauah           # http://127.0.0.1:8700
 Auauah runs on the machine itself, not in a container. It finds the bots
 through `amaru-bot`, which also gives it each bot's token, so there is
 nothing to set up.
+
+## Start a bot
+
+A stopped bot has a **Start** button in the list, on any machine. It does what
+`amaru-bot run <bot>` does there: the bot keeps its port and its data, and gets
+the image that `~/.config/amaru-bot/config` names. So a bot that you started
+with `--image` needs that image in the config (`<bot>.image = ...`). When a bot
+does not start, or stops again within two minutes, its line says so.
+
+The list has the bots that `amaru-bot list` knows: start a new one once with
+`amaru-bot run <bot>`. Auauah cannot start the bots listed in `auauah.yaml`.
 
 ## Bots on other machines
 
@@ -53,6 +64,11 @@ click a link. Each machine needs three things:
 3. The bots accept connections from the network: set `bind = 0.0.0.0` in
    `~/.config/amaru-bot/config` there, then run `amaru-bot restart <bot>` for
    each one.
+
+To start bots on a Linux machine with rootless Podman, run
+`loginctl enable-linger` there once. Without it, Linux may stop them when
+Auauah's SSH session ends. What the config gets with a command, such as
+`gh_token_command`, must work there without a question too.
 
 The links go to the address that SSH connects to. Set `address` when your
 browser needs another one. In the lists a bot of another machine has the
@@ -232,7 +248,8 @@ connections from the network too: set `bind = 0.0.0.0` in
 reload, start `auauah`, then `npm run dev` in `web/`.
 
 - `src/amaru_bot.rs` runs `amaru-bot`, here or over SSH; `src/client.rs` reads one bot's API.
-- `src/fleet.rs` keeps the last answer of every bot in memory.
+- `src/fleet.rs` keeps the last answer of every bot in memory; `src/fleet/start.rs`
+  starts a stopped one.
 - `src/github.rs` reads your GitHub.
 - `src/pulls.rs` finds the pull requests that wait for you and the stale ones;
   `src/pulls/facts.rs` decides what is left to do.

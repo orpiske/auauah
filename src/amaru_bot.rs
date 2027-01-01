@@ -9,6 +9,11 @@ use tokio::{process::Command, sync::Mutex};
 
 /// Listing asks the container runtime a few questions for each bot.
 const TIMEOUT: Duration = Duration::from_secs(60);
+/// A start may have to download the bot's image first.
+const START_TIMEOUT: Duration = Duration::from_secs(30 * 60);
+/// How much of what a failed command says is shown: the reason comes last,
+/// after the progress of a download.
+const LAST_LINES: usize = 4;
 /// A command over SSH gets a shorter `PATH` than a terminal: these are the
 /// folders where `amaru-bot` and the container runtimes usually are.
 const FOLDERS: &str = "$HOME/.local/bin:$HOME/.cargo/bin:/opt/homebrew/bin:/usr/local/bin";
@@ -35,6 +40,9 @@ pub struct Machine {
     ssh: String,
     /// One SSH connection at a time: a server drops some of many new ones.
     turn: Mutex<()>,
+    /// One start at a time. It has a connection of its own: the bots that
+    /// run are not to wait for it.
+    start_turn: Mutex<()>,
 }
 
 impl Machine {
@@ -45,6 +53,7 @@ impl Machine {
             command: command.clone(),
             ssh: settings.ssh_command.clone(),
             turn: Mutex::new(()),
+            start_turn: Mutex::new(()),
         };
         let here = Some(&settings.amaru_bot).filter(|c| !c.is_empty());
         let here = here.map(|command| machine(command, None));
@@ -87,12 +96,26 @@ impl Machine {
         self.run(&["token", bot]).await
     }
 
+    /// Start the bot, and wait until it runs.
+    pub async fn start(&self, bot: &str) -> Result<()> {
+        let _turn = self.start_turn.lock().await;
+        self.command(&["run", bot], START_TIMEOUT).await?;
+        Ok(())
+    }
+
     async fn run(&self, args: &[&str]) -> Result<String> {
+        let _turn = match &self.host {
+            Some(_) => Some(self.turn.lock().await),
+            None => None,
+        };
+        self.command(args, TIMEOUT).await
+    }
+
+    async fn command(&self, args: &[&str], limit: Duration) -> Result<String> {
         let Some(host) = &self.host else {
             let mut command = Command::new(&self.command);
-            return output(command.args(args), &self.command).await;
+            return output(command.args(args), &self.command, limit).await;
         };
-        let _turn = self.turn.lock().await;
         let args: Vec<String> = args.iter().map(|a| quoted(a)).collect();
         let script = format!(
             "PATH=\"$PATH:{FOLDERS}\"; export PATH; {} {}",
@@ -105,7 +128,7 @@ impl Machine {
             .args(["-o", "LogLevel=ERROR", "--", host.target()])
             // The person's shell there may not be a POSIX one.
             .arg(format!("sh -c {}", quoted(&script)));
-        output(&mut ssh, &format!("ssh {}", host.target())).await
+        output(&mut ssh, &format!("ssh {}", host.target()), limit).await
     }
 
     /// Where the bots of `host` are: the address in the settings, or the one
@@ -115,7 +138,7 @@ impl Machine {
             return Ok(address.clone());
         }
         let mut ssh = Command::new(&self.ssh);
-        let config = output(ssh.args(["-G", "--", host.target()]), "ssh -G").await?;
+        let config = output(ssh.args(["-G", "--", host.target()]), "ssh -G", TIMEOUT).await?;
         let found = config.lines().find_map(|l| l.strip_prefix("hostname "));
         found.map(str::to_owned).context("ssh -G names no host")
     }
@@ -154,17 +177,23 @@ fn quoted(text: &str) -> String {
 }
 
 /// What `command` prints. `name` is what errors call it.
-async fn output(command: &mut Command, name: &str) -> Result<String> {
+async fn output(command: &mut Command, name: &str, limit: Duration) -> Result<String> {
     let child = command.stdin(Stdio::null()).kill_on_drop(true).output();
-    let output = tokio::time::timeout(TIMEOUT, child)
+    let output = tokio::time::timeout(limit, child)
         .await
-        .with_context(|| format!("{name} took more than {} seconds", TIMEOUT.as_secs()))?
+        .with_context(|| format!("{name} took more than {} seconds", limit.as_secs()))?
         .with_context(|| format!("cannot run {name}"))?;
     if !output.status.success() {
         let error = String::from_utf8_lossy(&output.stderr);
-        bail!("{name}: {}", error.trim());
+        bail!("{name}: {}", last_lines(&error));
     }
     Ok(String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+fn last_lines(text: &str) -> String {
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).collect();
+    let skipped = lines.len().saturating_sub(LAST_LINES);
+    lines.get(skipped..).unwrap_or_default().join("\n")
 }
 
 #[cfg(test)]
@@ -202,6 +231,14 @@ mod tests {
         // A link to 127.0.0.1 would open another machine's bot.
         assert_eq!(placed("http://127.0.0.1:8766", "mini.local"), (None, true));
         assert_eq!(placed("http://localhost:8766", "mini.local"), (None, true));
+    }
+
+    #[test]
+    fn a_failure_shows_its_end_and_not_the_download() {
+        let said = "Trying to pull\nCopying a\nCopying b\n\nError: no space\namaru-bot: failed\n";
+        let end = "Copying a\nCopying b\nError: no space\namaru-bot: failed";
+        assert_eq!(last_lines(said), end);
+        assert_eq!(last_lines(" \n"), "");
     }
 
     #[test]
