@@ -34,6 +34,8 @@ export interface Bot {
   url: string | null
   /** The one it runs, or that was named for its next start. */
   image: string | null
+  /** Just started from an image that was named here: its page asks for its token. */
+  fresh: boolean
   seen_at: string | null
   version: string | null
   revision: string | null
@@ -158,3 +160,19 @@ export function useStart() {
     },
   })
 }
+
+/** The token that the page of a bot asks for. It is read only when it is shown. */
+export const tokenQuery = ({ name, host }: Bot) =>
+  queryOptions({
+    queryKey: ['token', host, name],
+    queryFn: async ({ signal }): Promise<string> => {
+      const query = new URLSearchParams(host === null ? { name } : { name, host })
+      const response = await fetch(`/api/fleet/token?${query}`, { signal })
+      const text = await response.text()
+      if (!response.ok) throw new Error(text || `Auauah answered ${response.status}`)
+      return text
+    },
+    // A bot that was replaced may have another one.
+    gcTime: 0,
+    retry: false,
+  })

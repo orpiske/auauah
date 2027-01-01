@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { WebToken } from '@/components/web-token'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -98,6 +99,7 @@ function Row({ bot }: { bot: Bot }) {
       <TableCell>
         <Name bot={bot} />
         <div className="text-label font-normal text-muted-foreground">{bot.repos.join(', ')}</div>
+        {bot.url && bot.status !== 'stopped' && bot.status !== 'starting' && <WebToken bot={bot} />}
         <div className="mt-1 sm:hidden">
           <Work bot={bot} />
         </div>

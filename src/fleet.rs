@@ -9,7 +9,7 @@ use crate::{
     pulls::{Pulls, PullsView},
     settings::Settings,
 };
-use anyhow::{Result, anyhow};
+use anyhow::{Context, Result, anyhow, bail};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use std::{
@@ -59,6 +59,8 @@ struct Bot {
     failing_since: Option<DateTime<Utc>>,
     /// The last start from the page.
     start: Option<Start>,
+    /// When the person last started it from an image that they named.
+    imaged_at: Option<Instant>,
 }
 
 impl Bot {
@@ -71,6 +73,7 @@ impl Bot {
             error: None,
             failing_since: None,
             start: None,
+            imaged_at: None,
         }
     }
 }
@@ -131,6 +134,9 @@ pub struct BotView {
     pub url: Option<String>,
     /// The one it runs, or that the person named for its next start.
     pub image: Option<String>,
+    /// It was just started from an image that the person named: they likely
+    /// have not opened its page yet, which asks for its token.
+    pub fresh: bool,
     pub seen_at: Option<DateTime<Utc>>,
     pub version: Option<String>,
     pub revision: Option<String>,
@@ -350,6 +356,20 @@ impl Fleet {
             }
             Err(e) => (None, Err(e)),
         }
+    }
+
+    /// The token that the page of a bot asks for.
+    pub async fn token(&self, name: &str, host: Option<&str>) -> Result<String> {
+        let label = label(name, host);
+        let Some(bot) = self.lock().bots.get(&label).cloned() else {
+            bail!("No bot is called {label}");
+        };
+        if let Some(token) = bot.token {
+            return Ok(token);
+        }
+        let machine = bot.found.machine.and_then(|m| self.machines.get(m));
+        let machine = machine.with_context(|| format!("auauah.yaml has no token for {label}"))?;
+        machine.token(name).await
     }
 
     /// The issues and pull requests that the bots have tickets for, and why
@@ -581,6 +601,7 @@ fn view(bot: &Bot, host: Option<&str>) -> BotView {
             .map_or_else(|| bot.error.clone(), |e| Some(e.to_owned())),
         url: bot.found.url.clone(),
         image: bot.found.image.clone(),
+        fresh: bot.is_fresh(),
         seen_at: bot.last.as_ref().map(|(at, _)| *at),
         version: reading.map(|r| r.info.version.clone()),
         revision: reading.and_then(|r| r.info.revision.clone()),
