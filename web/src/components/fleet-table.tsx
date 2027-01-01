@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Badge } from '@/components/ui/badge'
 import { Card, CardHeader, CardTitle } from '@/components/ui/card'
 import {
@@ -8,6 +9,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
+import { NewBot } from '@/components/new-bot'
+import { PullFirst } from '@/components/pull-first'
 import { SmallButton } from '@/components/ui/small-button'
 import { useStart, type Bot, type Machine, type Status } from '@/lib/fleet'
 import { relative, stateLabel, version } from '@/lib/format'
@@ -31,12 +34,13 @@ export function FleetTable({ bots, machines }: { bots: Bot[]; machines: Machine[
   const parts = groups(bots, machines)
   return (
     <Card>
-      <CardHeader className="pb-4">
+      <CardHeader className="flex-row items-center justify-between pb-4">
         <CardTitle>Fleet</CardTitle>
+        <NewBot machines={machines} />
       </CardHeader>
       {bots.length === 0 ? (
         <p className="border-t border-border p-5 text-body-sm text-muted-foreground">
-          No bot yet. Start one with <code className="text-code">amaru-bot run</code>, or list it in{' '}
+          No bot yet. Start one with <b>Pull new</b>, or list it in{' '}
           <code className="text-code">auauah.yaml</code>.
         </p>
       ) : (
@@ -174,17 +178,25 @@ function Work({ bot }: { bot: Bot }) {
 }
 
 function StartBot({ bot }: { bot: Bot }) {
-  const start = useStart(bot)
+  const start = useStart()
+  const [pull, setPull] = useState(false)
+  const { name, host } = bot
   const problem = start.error?.message ?? bot.error
   return (
     <div className="flex flex-col items-start gap-1.5">
-      <SmallButton
-        onClick={() => start.mutate()}
-        busy={start.isPending}
-        label={`Start ${bot.name}`}
-      >
-        Start
-      </SmallButton>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <SmallButton
+          onClick={() => start.mutate({ name, host, pull })}
+          busy={start.isPending}
+          label={`Start ${name}`}
+        >
+          Start
+        </SmallButton>
+        <PullFirst on={pull} onChange={setPull} label={`Pull the image of ${name} first`} />
+      </div>
+      {bot.image && (
+        <p className="text-label font-normal break-all text-muted-foreground">{bot.image}</p>
+      )}
       {problem && (
         <p role="alert" className="text-label font-normal whitespace-pre-line text-destructive">
           {problem}

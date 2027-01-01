@@ -2,7 +2,7 @@
 //! Auauah against small fake bots and a fake `amaru-bot`.
 
 use auauah::{
-    fleet::{BotView, Fleet, MachineView, Status},
+    fleet::{BotView, Fleet, MachineView, Status, Wanted},
     settings::{GitHubSettings, HostSettings, ListedBot, Settings},
 };
 use axum::{
@@ -287,6 +287,15 @@ async fn started(fleet: &Arc<Fleet>) -> BotView {
     panic!("it still starts");
 }
 
+/// A start of the bot `camel`.
+fn start_of_camel(host: Option<&str>) -> Wanted {
+    Wanted {
+        name: "camel".into(),
+        host: host.map(str::to_owned),
+        ..Wanted::default()
+    }
+}
+
 /// The settings with `command` as the `amaru-bot` of `name`, a host or this
 /// machine.
 fn on_machine(dir: &Path, name: Option<&str>, command: String) -> Settings {
@@ -319,13 +328,13 @@ async fn starts_a_stopped_bot_here_and_on_a_host() {
         let fleet = Fleet::new(settings).unwrap();
         fleet.refresh().await;
         assert_eq!(statuses(&fleet), [("camel".to_owned(), Status::Stopped)]);
-        assert!(fleet.start("camel", Some("other")).is_err());
-        fleet.start("camel", name).unwrap();
-        fleet.start("camel", name).unwrap();
+        assert!(fleet.start(start_of_camel(Some("other"))).is_err());
+        fleet.start(start_of_camel(name)).unwrap();
+        assert!(fleet.start(start_of_camel(name)).is_err());
         assert_eq!(statuses(&fleet), [("camel".to_owned(), Status::Starting)]);
         let camel = started(&fleet).await;
         assert_eq!((camel.status, camel.error), (Status::Working, None));
-        let again = fleet.start("camel", name).unwrap_err();
+        let again = fleet.start(start_of_camel(name)).unwrap_err();
         assert!(again.to_string().contains("runs already"));
     }
 }
@@ -341,14 +350,79 @@ async fn a_bot_that_does_not_start_says_why_and_can_be_started_again() {
     };
     let fleet = Fleet::new(settings).unwrap();
     fleet.refresh().await;
-    fleet.start("camel", None).unwrap();
+    fleet.start(start_of_camel(None)).unwrap();
     let camel = started(&fleet).await;
     assert_eq!(camel.status, Status::Stopped);
     assert!(camel.error.unwrap().contains("no image for camel"));
     std::fs::write(dir.path().join("ready"), "").unwrap();
-    fleet.start("camel", None).unwrap();
+    fleet.start(start_of_camel(None)).unwrap();
     let camel = started(&fleet).await;
     assert_eq!((camel.status, camel.error), (Status::Working, None));
+}
+
+#[tokio::test]
+async fn pulls_the_image_only_when_asked_to() {
+    let (url, _server) = bot("made", "IMPLEMENTING").await;
+    for (pull, said) in [(false, "run camel\n"), (true, "run camel --pull\n")] {
+        let dir = tempfile::tempdir().unwrap();
+        let how = "echo \"$*\" > DIR/said; touch DIR/on";
+        let command = startable(dir.path(), &url, how);
+        let fleet = Fleet::new(on_machine(dir.path(), Some("mini"), command)).unwrap();
+        fleet.refresh().await;
+        fleet
+            .start(Wanted {
+                pull,
+                ..start_of_camel(Some("mini"))
+            })
+            .unwrap();
+        assert_eq!(started(&fleet).await.status, Status::Working);
+        let asked = std::fs::read_to_string(dir.path().join("said")).unwrap();
+        assert_eq!(asked, said);
+    }
+}
+
+/// Make a `startable` list its bot only while it runs.
+fn unlisted_while_off(command: &str) {
+    let text = std::fs::read_to_string(command).unwrap();
+    let off = json!([{ "name": "camel", "state": "stopped", "url": null, "image": null }]);
+    std::fs::write(command, text.replace(&off.to_string(), "[]")).unwrap();
+}
+
+#[tokio::test]
+async fn a_new_bot_keeps_the_image_it_was_given() {
+    let (url, _server) = bot("made", "IMPLEMENTING").await;
+    let dir = tempfile::tempdir().unwrap();
+    let file = |name: &str| dir.path().join(name);
+    // It is listed only once it runs, and runs only when `ready` is there.
+    let how = "echo \"$*\" > DIR/said; sleep 0.2; [ -f DIR/ready ] && touch DIR/on";
+    let command = startable(dir.path(), &url, how);
+    unlisted_while_off(&command);
+    let settings = Settings {
+        database: Some(file("auauah.db")),
+        ..on_machine(dir.path(), Some("mini"), command)
+    };
+    let fleet = Fleet::new(settings.clone()).unwrap();
+    fleet.refresh().await;
+    assert!(fleet.start(start_of_camel(Some("mini"))).is_err());
+    let new = |host| Wanted {
+        image: Some("quay.io/me/camel:1".to_owned()),
+        ..start_of_camel(host)
+    };
+    let image = new(None).image;
+    assert!(fleet.start(new(None)).is_err());
+    fleet.start(new(Some("mini"))).unwrap();
+    // It failed, and is still there to try again.
+    let failed = started(&fleet).await;
+    assert_eq!((failed.status, &failed.image), (Status::Stopped, &image));
+    std::fs::write(file("ready"), "").unwrap();
+    fleet.start(start_of_camel(Some("mini"))).unwrap();
+    assert_eq!(started(&fleet).await.status, Status::Working);
+    let said = std::fs::read_to_string(file("said"));
+    assert_eq!(said.unwrap(), "run camel --image quay.io/me/camel:1\n");
+    // The image outlives Auauah.
+    let fleet = Fleet::new(settings).unwrap();
+    fleet.refresh().await;
+    assert_eq!(fleet.view().bots.pop().unwrap().image, image);
 }
 
 #[tokio::test]
@@ -360,7 +434,7 @@ async fn a_bot_that_stops_right_after_its_start_is_not_just_stopped() {
     };
     let fleet = Fleet::new(settings).unwrap();
     fleet.refresh().await;
-    fleet.start("camel", None).unwrap();
+    fleet.start(start_of_camel(None)).unwrap();
     let camel = started(&fleet).await;
     assert_eq!(camel.status, Status::Stopped);
     assert!(camel.error.unwrap().contains("stopped again"));

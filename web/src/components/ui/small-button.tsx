@@ -12,19 +12,22 @@ export function SmallButton({
   expanded,
   primary = false,
   label,
+  submit = false,
 }: {
   children: ReactNode
-  onClick: () => void
+  onClick?: () => void
   busy?: boolean
   expanded?: boolean
   primary?: boolean
   /** What a screen reader says, when the text alone is not clear. */
   label?: string
+  /** It sends the form that it is in. */
+  submit?: boolean
 }) {
   return (
     <button
-      type="button"
-      onClick={() => !busy && onClick()}
+      type={submit ? 'submit' : 'button'}
+      onClick={() => !busy && onClick?.()}
       aria-label={label}
       aria-disabled={busy}
       aria-expanded={expanded}

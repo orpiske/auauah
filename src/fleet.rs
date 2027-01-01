@@ -25,8 +25,11 @@ const DISCOVERY: Duration = Duration::from_secs(30);
 const SILENCE: TimeDelta = TimeDelta::minutes(10);
 const RUNNING: &str = "running";
 
+mod images;
 mod start;
+use images::Images;
 use start::Start;
+pub use start::Wanted;
 
 /// Where a bot is, from `amaru-bot` or the settings file.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -72,12 +75,13 @@ impl Bot {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Debug)]
 struct State {
     /// By their names over all the machines: see `label`.
     bots: BTreeMap<String, Bot>,
     /// How the last look at each machine went, in their order.
     looks: Vec<Look>,
+    images: Images,
 }
 
 #[derive(Clone, Debug, Default)]
@@ -125,6 +129,7 @@ pub struct BotView {
     /// Why it does not answer, or could not be started.
     pub error: Option<String>,
     pub url: Option<String>,
+    /// The one it runs, or that the person named for its next start.
     pub image: Option<String>,
     pub seen_at: Option<DateTime<Utc>>,
     pub version: Option<String>,
@@ -188,6 +193,7 @@ impl Fleet {
         let state = State {
             bots: bots.collect(),
             looks: vec![Look::default(); machines.len()],
+            images: Images::open(settings.database.as_deref())?,
         };
         let github = settings.github.clone();
         let github = github.enabled.then(|| GitHub::new(github)).transpose()?;
@@ -420,7 +426,11 @@ impl Fleet {
             ready: state.looks.iter().all(|look| look.at.is_some()),
             machines: self.machine_views(&state),
             attention,
-            bots: state.bots.values().map(|b| self.bot_view(b)).collect(),
+            bots: state
+                .bots
+                .iter()
+                .map(|(label, b)| self.bot_view(b, state.images.of(label)))
+                .collect(),
             github: self.github.as_ref().map(|g| g.view(&taken)),
             pulls: self.github.as_ref().map(|_| self.pulls.view(&taken)),
         }
@@ -435,9 +445,11 @@ impl Fleet {
         looks.map(view).collect()
     }
 
-    fn bot_view(&self, bot: &Bot) -> BotView {
+    fn bot_view(&self, bot: &Bot, image: Option<&str>) -> BotView {
         let machine = bot.found.machine.and_then(|m| self.machines.get(m));
-        view(bot, machine.and_then(Machine::name))
+        let mut view = view(bot, machine.and_then(Machine::name));
+        view.image = view.image.or_else(|| image.map(str::to_owned));
+        view
     }
 }
 
@@ -473,7 +485,8 @@ fn taken(bots: &BTreeMap<String, Bot>) -> Taken {
 /// file wins over a container of the same name.
 fn merge(bots: &mut BTreeMap<String, Bot>, rows: Vec<Row>, machine: usize, host: Option<&str>) {
     bots.retain(|_, bot| {
-        bot.found.machine != Some(machine) || rows.iter().any(|r| r.name == bot.name)
+        let listed = rows.iter().any(|r| r.name == bot.name);
+        bot.found.machine != Some(machine) || listed || bot.is_new()
     });
     for row in rows {
         let found = Found {

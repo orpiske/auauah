@@ -1,7 +1,7 @@
 //! The page and the JSON API it reads.
 
 use crate::{
-    fleet::{Fleet, FleetView},
+    fleet::{Fleet, FleetView, Wanted},
     metrics::{Asked, Metrics, MetricsView, Period},
     safe::{Chosen, Safe, SafeView},
     triage::{Answer, Board, BoardView, Suggestion},
@@ -245,17 +245,8 @@ async fn view(State(fleet): State<Arc<Fleet>>) -> Json<FleetView> {
     Json(fleet.view())
 }
 
-/// A bot to start, by its name on its machine.
-#[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Stopped {
-    name: String,
-    /// `None` is Auauah's own machine.
-    host: Option<String>,
-}
-
-async fn start(State(fleet): State<Arc<Fleet>>, Json(bot): Json<Stopped>) -> Response {
-    match fleet.start(&bot.name, bot.host.as_deref()) {
+async fn start(State(fleet): State<Arc<Fleet>>, Json(wanted): Json<Wanted>) -> Response {
+    match fleet.start(wanted) {
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(e) => (StatusCode::CONFLICT, format!("{e:#}")).into_response(),
     }
