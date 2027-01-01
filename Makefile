@@ -1,7 +1,7 @@
 .PHONY: help web build install run check web-check
 
 help:
-	@echo "Auauah: one page for all the Amaru Light bots on a machine"
+	@echo "Auauah: one page for all the Amaru Light bots"
 	@echo "  make build      build the page and the release binary (needs Rust and Node.js)"
 	@echo "  make install    build, then copy auauah to PREFIX/bin (default ~/.local)"
 	@echo "  make run        build and run it"

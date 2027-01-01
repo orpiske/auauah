@@ -45,7 +45,8 @@ function Row({ item }: { item: Item }) {
   return (
     <li>
       <a
-        href={item.url}
+        // A bot that cannot be reached has no page.
+        href={item.url || undefined}
         target="_blank"
         rel="noreferrer"
         className="flex items-start gap-3 px-5 py-3 hover:bg-muted/60"

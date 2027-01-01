@@ -2,7 +2,7 @@
 name = "auauah"
 version = "0.1.0-dev"
 edition = "2024"
-description = "One page for all the Amaru Light bots on a machine"
+description = "One page for all the Amaru Light bots"
 license = "Apache-2.0"
 repository = "https://github.com/orpiske/auauah"
 

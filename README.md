@@ -1,7 +1,7 @@
 # Auauah
 
 One page for all the [Amaru Light](https://github.com/amaru-oss/amaru-light)
-bots on a machine. It shows what waits for you in any of them (questions,
+bots, on one machine or several. It shows what waits for you in any of them (questions,
 approvals, blocked tickets, pull requests to review, agents to sign in, bots
 that have not answered for 10 minutes) and how each bot is doing.
 
@@ -26,6 +26,39 @@ auauah           # http://127.0.0.1:8700
 Auauah runs on the machine itself, not in a container. It finds the bots
 through `amaru-bot`, which also gives it each bot's token, so there is
 nothing to set up.
+
+## Bots on other machines
+
+Name each machine in `auauah.yaml`:
+
+```yaml
+hosts:
+  - name: macmini             # also a host of ~/.ssh/config
+  - name: big
+    ssh: me@192.168.1.30
+```
+
+Auauah then finds the bots there as it does on its own machine: it runs
+`amaru-bot` over SSH for the list and the tokens, every 30 seconds. All the
+rest it reads from the bots over the network, and so does your browser when you
+click a link. Each machine needs three things:
+
+1. Auauah's user can sign in with a key and no question. Try it on Auauah's
+   machine, which also lets you accept the host's key:
+   `ssh macmini amaru-bot list --json`. A key with a passphrase works only
+   while an SSH agent that Auauah can reach holds it.
+2. `amaru-bot` is in the usual `PATH`, or in `~/.local/bin`, `~/.cargo/bin`,
+   `/opt/homebrew/bin` or `/usr/local/bin`. Otherwise set `amaru_bot` of the
+   host to its path.
+3. The bots accept connections from the network: set `bind = 0.0.0.0` in
+   `~/.config/amaru-bot/config` there, then run `amaru-bot restart <bot>` for
+   each one.
+
+The links go to the address that SSH connects to. Set `address` when your
+browser needs another one. In the lists a bot of another machine has the
+machine's name too, such as `camel@macmini`. Take the bots that `amaru-bot`
+finds there out of `bots`, or they show twice. When no bot runs on Auauah's own
+machine, set `amaru_bot: ""`.
 
 ## Your GitHub
 
@@ -181,7 +214,7 @@ Weeks go from Monday to Sunday in the time zone of Auauah's machine. Set
 
 All optional, in `auauah.yaml` in the current folder or in
 `~/.config/auauah/`: see [auauah.example.yaml](auauah.example.yaml). List
-there the bots that `amaru-bot` did not start, such as one on another machine.
+there the bots that `amaru-bot` did not start.
 
 Auauah has no login. It listens on this machine only unless you change
 `listen`; open it to a network only when you trust everyone on it.
@@ -198,7 +231,7 @@ connections from the network too: set `bind = 0.0.0.0` in
 `make check` and `make web-check` run what CI runs. For the page with live
 reload, start `auauah`, then `npm run dev` in `web/`.
 
-- `src/amaru_bot.rs` runs `amaru-bot`; `src/client.rs` reads one bot's API.
+- `src/amaru_bot.rs` runs `amaru-bot`, here or over SSH; `src/client.rs` reads one bot's API.
 - `src/fleet.rs` keeps the last answer of every bot in memory.
 - `src/github.rs` reads your GitHub.
 - `src/pulls.rs` finds the pull requests that wait for you and the stale ones;
