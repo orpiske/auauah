@@ -32,6 +32,7 @@ export interface Bot {
   /** Why it does not answer, or could not be started. */
   error: string | null
   url: string | null
+  /** The one it runs, or that was named for its next start. */
   image: string | null
   seen_at: string | null
   version: string | null
@@ -130,15 +131,24 @@ export const fleetQuery = queryOptions({
   retry: false,
 })
 
-/** Start a stopped bot. The fleet tells how it goes. */
-export function useStart({ name, host }: Bot) {
+/** A start of a bot. With an image, the bot may be a new one. */
+export interface Start {
+  name: string
+  host: string | null
+  /** Get the newest image first. */
+  pull: boolean
+  image?: string
+}
+
+/** Start a bot. The fleet tells how it goes. */
+export function useStart() {
   const client = useQueryClient()
   return useMutation({
-    mutationFn: async () => {
+    mutationFn: async (start: Start) => {
       const response = await fetch('/api/fleet/start', {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name, host }),
+        body: JSON.stringify(start),
       })
       if (!response.ok) {
         throw new Error((await response.text()) || `Auauah answered ${response.status}`)

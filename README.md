@@ -5,10 +5,10 @@ bots, on one machine or several. It shows what waits for you in any of them (que
 approvals, blocked tickets, pull requests to review, agents to sign in, bots
 that have not answered for 10 minutes) and how each bot is doing.
 
-The page changes only what you ask for with a button: it starts a bot that is
-stopped, and on GitHub it adds a label to an issue, and approves and merges
-pull requests. Any other click opens the bot, or the pull request, where you act. The bots keep all their own state, and work
-the same when Auauah is not running.
+The page changes only what you ask for with a button: it starts bots, and on
+GitHub it adds a label to an issue, and approves and merges pull requests. Any
+other click opens the bot, or the pull request, where you act. The bots keep
+all their own state, and work the same when Auauah is not running.
 
 The top of the page is a row of cards with numbers. A click on one opens its
 list below. The address keeps the open list, so you can bookmark it, and the
@@ -31,12 +31,25 @@ nothing to set up.
 
 A stopped bot has a **Start** button in the list, on any machine. It does what
 `amaru-bot run <bot>` does there: the bot keeps its port and its data, and gets
-the image that `~/.config/amaru-bot/config` names. So a bot that you started
-with `--image` needs that image in the config (`<bot>.image = ...`). When a bot
-does not start, or stops again within two minutes, its line says so.
+the image that `~/.config/amaru-bot/config` names. When a bot does not start, or
+stops again within two minutes, its line says so.
 
-The list has the bots that `amaru-bot list` knows: start a new one once with
-`amaru-bot run <bot>`. Auauah cannot start the bots listed in `auauah.yaml`.
+Tick **Pull first** to download the newest image before the start. Without it,
+only a missing image is downloaded. A pull that fails, such as of an image built
+on that machine, leaves the bot stopped.
+
+**Pull new** starts a bot that never ran on a machine: give it the image, and
+the bot's name if it is not the one in the image's. The rest, such as the GitHub
+token, comes from the `amaru-bot` config there. Auauah keeps the image in its
+database, next to `auauah.yaml`, and uses it for the later starts from the page
+instead of the one in the config. Without an `auauah.yaml`, which may be empty,
+it forgets the image when it stops. `amaru-bot run` in a terminal does not know
+it: set `<bot>.image` in the config for that. To change the image of a stopped
+bot, use **Pull new** with its name. `amaru-bot forget <bot>` takes a bot out of
+the list.
+
+Whoever can open the page can run an image of their choice on your machines, with
+your bot's GitHub token. Auauah cannot start the bots listed in `auauah.yaml`.
 
 ## Bots on other machines
 
@@ -249,7 +262,7 @@ reload, start `auauah`, then `npm run dev` in `web/`.
 
 - `src/amaru_bot.rs` runs `amaru-bot`, here or over SSH; `src/client.rs` reads one bot's API.
 - `src/fleet.rs` keeps the last answer of every bot in memory; `src/fleet/start.rs`
-  starts a stopped one.
+  starts one.
 - `src/github.rs` reads your GitHub.
 - `src/pulls.rs` finds the pull requests that wait for you and the stale ones;
   `src/pulls/facts.rs` decides what is left to do.

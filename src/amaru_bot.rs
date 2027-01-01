@@ -96,10 +96,15 @@ impl Machine {
         self.run(&["token", bot]).await
     }
 
-    /// Start the bot, and wait until it runs.
-    pub async fn start(&self, bot: &str) -> Result<()> {
+    /// Start the bot, and wait until it runs. `pull` gets the newest image
+    /// first; without it, only a missing image is downloaded. Without `image`,
+    /// the config file of `amaru-bot` names it.
+    pub async fn start(&self, bot: &str, image: Option<&str>, pull: bool) -> Result<()> {
         let _turn = self.start_turn.lock().await;
-        self.command(&["run", bot], START_TIMEOUT).await?;
+        let mut args = vec!["run", bot];
+        args.extend(image.iter().flat_map(|image| ["--image", *image]));
+        args.extend(pull.then_some("--pull"));
+        self.command(&args, START_TIMEOUT).await?;
         Ok(())
     }
 

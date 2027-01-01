@@ -1,7 +1,8 @@
-//! Starting a bot that is stopped.
+//! Starting a bot that is stopped, or a new one.
 
-use super::{Bot, Fleet, RUNNING, label};
-use anyhow::{Result, bail};
+use super::{Bot, Fleet, Found, RUNNING, label};
+use anyhow::{Context, Result, bail};
+use serde::Deserialize;
 use std::{
     sync::Arc,
     time::{Duration, Instant},
@@ -10,6 +11,50 @@ use std::{
 /// A bot that stops sooner than this after its start did not stop by itself.
 /// It is also how long a bot that was started may take to answer.
 const SETTLING: Duration = Duration::from_secs(120);
+
+/// The state of a bot that no `amaru-bot` has listed yet.
+const NEW: &str = "new";
+
+/// A start that the person asks for.
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Wanted {
+    /// The bot's name on its machine.
+    pub name: String,
+    /// `None` is Auauah's own machine.
+    #[serde(default)]
+    pub host: Option<String>,
+    /// Get the newest image first.
+    #[serde(default)]
+    pub pull: bool,
+    /// The image, for this start and the later ones. With it, the bot may be
+    /// a new one.
+    #[serde(default)]
+    pub image: Option<String>,
+}
+
+impl Wanted {
+    /// Nothing here may be taken for an option of `amaru-bot`.
+    fn check(&self) -> Result<()> {
+        let word = |w: &str| {
+            let plain = |b: u8| b.is_ascii_lowercase() || b.is_ascii_digit();
+            !w.is_empty() && w.bytes().all(plain)
+        };
+        if !self.name.split('-').all(word) {
+            bail!("A bot's name has lowercase letters, digits and single dashes");
+        }
+        let Some(image) = &self.image else {
+            return Ok(());
+        };
+        let known = |b: u8| b.is_ascii_alphanumeric() || b"._-/:@".contains(&b);
+        if !image.starts_with(|c: char| c.is_ascii_alphanumeric()) || !image.bytes().all(known) {
+            bail!(
+                "'{image}' is not the name of an image, such as quay.io/you/amaru-light-bot:latest"
+            );
+        }
+        Ok(())
+    }
+}
 
 /// How the last start that the person asked for goes.
 #[derive(Clone, Debug)]
@@ -24,6 +69,11 @@ pub(super) enum Start {
 impl Bot {
     pub(super) fn runs(&self) -> bool {
         self.found.state == RUNNING
+    }
+
+    /// Whether only the start that the person asked for knows it.
+    pub(super) fn is_new(&self) -> bool {
+        self.found.state == NEW
     }
 
     /// Whether it is being started, or was just now.
@@ -72,12 +122,17 @@ fn stopped_again(bot: &str, host: Option<&str>) -> String {
 }
 
 impl Fleet {
-    /// Start the bot that `host` calls `name`, and return at once: the view
-    /// tells how it goes.
-    pub fn start(self: &Arc<Self>, name: &str, host: Option<&str>) -> Result<()> {
-        let label = label(name, host);
+    /// Start a bot, and return at once: the view tells how it goes.
+    pub fn start(self: &Arc<Self>, mut wanted: Wanted) -> Result<()> {
+        wanted.check()?;
+        let label = label(&wanted.name, wanted.host.as_deref());
         let machine = {
             let mut state = self.lock();
+            let state = &mut *state;
+            if wanted.image.is_some() && !state.bots.contains_key(&label) {
+                let bot = self.new_bot(&wanted)?;
+                state.bots.insert(label.clone(), bot);
+            }
             let bot = state.bots.get_mut(&label);
             let Some((bot, machine)) = bot.and_then(|b| b.found.machine.map(|m| (b, m))) else {
                 bail!("No amaru-bot that Auauah asks knows {label}");
@@ -86,22 +141,41 @@ impl Fleet {
                 bail!("{label} runs already");
             }
             if bot.starts() {
-                return Ok(());
+                bail!("{label} is being started already");
+            }
+            match &wanted.image {
+                Some(image) => state.images.keep(&label, image)?,
+                None => wanted.image = state.images.of(&label).map(str::to_owned),
             }
             bot.start = Some(Start::Asked);
             machine
         };
         let fleet = Arc::clone(self);
-        let name = name.to_owned();
-        tokio::spawn(async move { fleet.run(&label, &name, machine).await });
+        tokio::spawn(async move { fleet.run(&label, machine, &wanted).await });
         Ok(())
     }
 
-    async fn run(&self, label: &str, name: &str, index: usize) {
+    /// A bot that its machine does not know yet.
+    fn new_bot(&self, wanted: &Wanted) -> Result<Bot> {
+        let host = wanted.host.as_deref();
+        let machine = self.machines.iter().position(|m| m.name() == host);
+        let machine = machine.context("Auauah runs no amaru-bot on that machine")?;
+        let found = Found {
+            state: NEW.into(),
+            url: None,
+            image: None,
+            machine: Some(machine),
+            problem: None,
+        };
+        Ok(Bot::new(wanted.name.clone(), found, None))
+    }
+
+    async fn run(&self, label: &str, index: usize, wanted: &Wanted) {
         let Some(machine) = self.machines.get(index) else {
             return;
         };
-        let start = match machine.start(name).await {
+        let image = wanted.image.as_deref();
+        let start = match machine.start(&wanted.name, image, wanted.pull).await {
             Ok(()) => Start::Done(Instant::now()),
             Err(e) => Start::Failed(format!("{e:#}")),
         };
@@ -114,5 +188,31 @@ impl Fleet {
         })
         .await;
         self.read(label).await;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_name_or_an_image_is_never_an_option() {
+        let ok = |name: &str, image: Option<&str>| {
+            let (name, image) = (name.to_owned(), image.map(str::to_owned));
+            let wanted = Wanted {
+                name,
+                image,
+                ..Wanted::default()
+            };
+            wanted.check().is_ok()
+        };
+        assert!(ok("midnight-saci", None));
+        assert!(ok("a", Some("localhost:5000/me/amaru-light-a@sha256:0f")));
+        for name in ["", "-a", "a--b", "--all", "A", "a b"] {
+            assert!(!ok(name, None), "{name}");
+        }
+        for image in ["", "--pull", "a b", "a;b", "a$(b)"] {
+            assert!(!ok("a", Some(image)), "{image}");
+        }
     }
 }
