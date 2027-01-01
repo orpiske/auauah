@@ -51,7 +51,15 @@ export function App() {
       {isError && (
         <Notice>Auauah is not answering. {fleet && 'This page shows what it knew last.'}</Notice>
       )}
-      {fleet?.discovery_error && <Notice>{fleet.discovery_error}</Notice>}
+      {fleet?.machines.map(
+        ({ host, error }) =>
+          error && (
+            <Notice key={host}>
+              {host && `${host}: `}
+              {error}
+            </Notice>
+          ),
+      )}
       {fleet?.github?.errors.map((error) => (
         <Notice key={error}>{error}</Notice>
       ))}
@@ -149,7 +157,7 @@ function Dashboard({ fleet }: { fleet: Fleet }) {
           {list}
         </div>
       )}
-      <FleetTable bots={fleet.bots} />
+      <FleetTable bots={fleet.bots} machines={fleet.machines} />
     </>
   )
 }

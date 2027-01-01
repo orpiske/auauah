@@ -19,6 +19,11 @@ pub struct Settings {
     /// The `amaru-bot` command that finds the bots on this machine; empty to
     /// show only the bots listed below.
     pub amaru_bot: String,
+    /// Other machines whose `amaru-bot` Auauah asks over SSH.
+    pub hosts: Vec<HostSettings>,
+    /// The `ssh` command. Tests replace it.
+    #[serde(skip)]
+    pub ssh_command: String,
     /// Seconds between two reads of the bots.
     pub poll_seconds: u64,
     /// Bots that `amaru-bot` did not start.
@@ -42,6 +47,57 @@ pub struct Settings {
     /// The person's working hours, Monday to Friday, such as `09:00-17:00`:
     /// the metrics then also count the waits in them alone.
     pub working_hours: Option<String>,
+}
+
+/// Another machine with bots.
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct HostSettings {
+    /// What the page calls it.
+    pub name: String,
+    /// What to give `ssh`, such as `me@10.0.0.5` or a host of
+    /// `~/.ssh/config`; without it, the name.
+    #[serde(default)]
+    pub ssh: Option<String>,
+    /// Where Auauah and the browser reach its bots; without it, where SSH
+    /// connects to.
+    #[serde(default)]
+    pub address: Option<String>,
+    /// The `amaru-bot` command there.
+    #[serde(default = "amaru_bot")]
+    pub amaru_bot: String,
+}
+
+fn amaru_bot() -> String {
+    "amaru-bot".into()
+}
+
+impl HostSettings {
+    /// What to give `ssh`.
+    pub fn target(&self) -> &str {
+        self.ssh.as_ref().unwrap_or(&self.name)
+    }
+
+    fn check(&self) -> Result<()> {
+        let word = |w: &str| !w.is_empty() && !w.contains(char::is_whitespace);
+        let Self { name, .. } = self;
+        if !word(name) {
+            bail!("the name of a host is one word, not {name:?}");
+        }
+        let target = self.target();
+        if !word(target) || target.starts_with('-') {
+            bail!("the ssh of {name} is user@host or a host, not {target:?}");
+        }
+        if let Some(address) = &self.address
+            && (!word(address) || address.contains('/'))
+        {
+            bail!("the address of {name} is a host without http:// or a port, not {address:?}");
+        }
+        if self.amaru_bot.is_empty() {
+            bail!("the amaru_bot of {name} is empty");
+        }
+        Ok(())
+    }
 }
 
 /// A repository whose issues need suggestions.
@@ -195,7 +251,9 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             listen: SocketAddr::from(([127, 0, 0, 1], 8700)),
-            amaru_bot: "amaru-bot".into(),
+            amaru_bot: amaru_bot(),
+            hosts: Vec::new(),
+            ssh_command: "ssh".into(),
             poll_seconds: 10,
             bots: Vec::new(),
             github: GitHubSettings::default(),
@@ -250,6 +308,13 @@ impl Settings {
                     "the url of {} must start with http:// or https://",
                     bot.name
                 );
+            }
+        }
+        let mut names = HashSet::new();
+        for host in &self.hosts {
+            host.check()?;
+            if !names.insert(&host.name) {
+                bail!("two hosts are named {}", host.name);
             }
         }
         self.hours()?;
@@ -351,6 +416,25 @@ mod tests {
             "safe: {docs: 10}",
             "model: {url: localhost, name: m}",
             "model: {url: 'http://x', name: ''}",
+        ] {
+            assert!(Settings::parse(wrong).is_err(), "{wrong}");
+        }
+    }
+
+    #[test]
+    fn a_host_needs_only_a_name() {
+        let text = "hosts: [{name: mini}, {name: big, ssh: me@10.0.0.5, address: big.local}]";
+        let hosts = Settings::parse(text).unwrap().hosts;
+        let targets: Vec<_> = hosts.iter().map(HostSettings::target).collect();
+        assert_eq!(targets, ["mini", "me@10.0.0.5"]);
+        assert_eq!(hosts.first().unwrap().amaru_bot, "amaru-bot");
+        for wrong in [
+            "hosts: [{ssh: me@mini}]",
+            "hosts: [{name: mini}, {name: mini, ssh: other}]",
+            "hosts: [{name: my mini}]",
+            "hosts: [{name: mini, ssh: -oProxyCommand=x}]",
+            "hosts: [{name: mini, address: 'http://mini'}]",
+            "hosts: [{name: mini, amaru_bot: ''}]",
         ] {
             assert!(Settings::parse(wrong).is_err(), "{wrong}");
         }

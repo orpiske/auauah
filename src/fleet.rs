@@ -1,14 +1,15 @@
 //! The state of all the bots, kept in memory, and the loop that reads it.
 
 use crate::{
-    amaru_bot, attention,
+    amaru_bot::{Machine, Row},
+    attention,
     client::{self, Reading, Refused},
     github::{self, GitHub, GitHubView, Taken},
     metrics::{Insights, Period},
     pulls::{Pulls, PullsView},
     settings::Settings,
 };
-use anyhow::Result;
+use anyhow::{Result, anyhow};
 use chrono::{DateTime, TimeDelta, Utc};
 use serde::Serialize;
 use std::{
@@ -31,12 +32,17 @@ struct Found {
     state: String,
     url: Option<String>,
     image: Option<String>,
-    /// Whether `amaru-bot` knows the bot, and so its token.
-    local: bool,
+    /// The machine whose `amaru-bot` knows the bot, and so its token: its
+    /// place in `Fleet::machines`. `None` is a bot of the settings file.
+    machine: Option<usize>,
+    /// Why the bot cannot be reached, though it may run.
+    problem: Option<String>,
 }
 
 #[derive(Clone, Debug)]
 struct Bot {
+    /// Its name on its own machine.
+    name: String,
     found: Found,
     token: Option<String>,
     /// The last good read, kept while the bot does not answer.
@@ -48,8 +54,9 @@ struct Bot {
 }
 
 impl Bot {
-    const fn new(found: Found, token: Option<String>) -> Self {
+    const fn new(name: String, found: Found, token: Option<String>) -> Self {
         Self {
+            name,
             found,
             token,
             last: None,
@@ -61,10 +68,23 @@ impl Bot {
 
 #[derive(Debug, Default)]
 struct State {
+    /// By their names over all the machines: see `label`.
     bots: BTreeMap<String, Bot>,
-    /// When the bots were last looked for, successfully or not.
-    looked: Option<Instant>,
-    discovery_error: Option<String>,
+    /// How the last look at each machine went, in their order.
+    looks: Vec<Look>,
+}
+
+#[derive(Clone, Debug, Default)]
+struct Look {
+    /// When it was, successful or not.
+    at: Option<Instant>,
+    error: Option<String>,
+}
+
+/// What a bot is called everywhere but in the list of its machine: two
+/// machines may have bots of the same name.
+fn label(bot: &str, host: Option<&str>) -> String {
+    host.map_or_else(|| bot.to_owned(), |host| format!("{bot}@{host}"))
 }
 
 #[derive(Clone, Copy, Debug, Serialize, PartialEq, Eq)]
@@ -85,7 +105,12 @@ pub enum Status {
 /// A bot as the page shows it.
 #[derive(Clone, Debug, Serialize)]
 pub struct BotView {
+    /// Its name on its own machine.
     pub name: String,
+    /// The host it is on; `None` on this machine, and for a listed bot.
+    pub host: Option<String>,
+    /// The settings file lists it: nobody knows the machine.
+    pub listed: bool,
     pub status: Status,
     pub error: Option<String>,
     pub url: Option<String>,
@@ -103,10 +128,20 @@ pub struct BotView {
     pub blocked: usize,
 }
 
+/// A machine where Auauah looks for bots.
+#[derive(Debug, Serialize, PartialEq, Eq)]
+pub struct MachineView {
+    /// `None` is this machine.
+    pub host: Option<String>,
+    /// Why its bots could not be listed the last time.
+    pub error: Option<String>,
+}
+
 #[derive(Debug, Serialize)]
 pub struct FleetView {
+    /// Whether every machine was looked at once.
     pub ready: bool,
-    pub discovery_error: Option<String>,
+    pub machines: Vec<MachineView>,
     pub attention: Vec<attention::Item>,
     pub bots: Vec<BotView>,
     /// `None` when the settings turn it off.
@@ -118,6 +153,7 @@ pub struct FleetView {
 #[derive(Debug)]
 pub struct Fleet {
     settings: Settings,
+    machines: Vec<Machine>,
     http: reqwest::Client,
     state: Mutex<State>,
     github: Option<GitHub>,
@@ -131,18 +167,22 @@ impl Fleet {
                 state: RUNNING.into(),
                 url: Some(b.url.clone()),
                 image: None,
-                local: false,
+                machine: None,
+                problem: None,
             };
-            (b.name.clone(), Bot::new(found, b.token.clone()))
+            let bot = Bot::new(b.name.clone(), found, b.token.clone());
+            (b.name.clone(), bot)
         });
+        let machines = Machine::all(&settings);
         let state = State {
             bots: bots.collect(),
-            ..State::default()
+            looks: vec![Look::default(); machines.len()],
         };
         let github = settings.github.clone();
         let github = github.enabled.then(|| GitHub::new(github)).transpose()?;
         Ok(Arc::new(Self {
             pulls: Pulls::new(&settings),
+            machines,
             github,
             http: client::http()?,
             state: Mutex::new(state),
@@ -157,12 +197,14 @@ impl Fleet {
 
     /// Read the bots and GitHub again and again, until the task is dropped.
     pub async fn watch(self: Arc<Self>) {
-        let bots = async {
+        // Each on its own: a machine that hangs does not hold up the others.
+        let bots = self.places().map(async |place| {
             loop {
-                self.refresh().await;
+                self.refresh_at(place).await;
                 tokio::time::sleep(self.settings.poll_interval()).await;
             }
-        };
+        });
+        let bots = futures::future::join_all(bots);
         let github = async {
             if let Some(github) = &self.github {
                 tokio::join!(github.watch(), self.pulls.watch(github));
@@ -180,30 +222,51 @@ impl Fleet {
 
     /// One round: look for bots when it is time, then read each of them.
     pub async fn refresh(&self) {
-        let due = self.lock().looked.is_none_or(|t| t.elapsed() >= DISCOVERY);
-        if due {
-            self.discover().await;
+        let all = self.places().map(|place| self.refresh_at(place));
+        futures::future::join_all(all).await;
+    }
+
+    /// Where bots are: the settings file, and each machine.
+    fn places(&self) -> impl Iterator<Item = Option<usize>> {
+        std::iter::once(None).chain((0..self.machines.len()).map(Some))
+    }
+
+    async fn refresh_at(&self, place: Option<usize>) {
+        if let Some(machine) = place {
+            self.discover(machine).await;
         }
-        let names: Vec<String> = self.lock().bots.keys().cloned().collect();
+        let names: Vec<String> = {
+            let state = self.lock();
+            let bots = state.bots.iter().filter(|(_, b)| b.found.machine == place);
+            bots.map(|(name, _)| name.clone()).collect()
+        };
         futures::future::join_all(names.iter().map(|name| self.read(name))).await;
     }
 
-    async fn discover(&self) {
-        let command = &self.settings.amaru_bot;
-        let rows = if command.is_empty() {
-            Ok(Vec::new())
-        } else {
-            amaru_bot::list(command).await
+    /// Look for the bots of a machine, when it is time.
+    async fn discover(&self, index: usize) {
+        let Some(machine) = self.machines.get(index) else {
+            return;
         };
+        let last = self.lock().looks.get(index).and_then(|l| l.at);
+        if last.is_some_and(|t| t.elapsed() < DISCOVERY) {
+            return;
+        }
+        let rows = machine.list().await;
         let mut state = self.lock();
-        state.looked = Some(Instant::now());
-        match rows {
+        let error = match rows {
             Ok(rows) => {
-                state.discovery_error = None;
-                merge(&mut state.bots, rows);
+                merge(&mut state.bots, rows, index, machine.name());
+                None
             }
             // The bots known so far stay: they may still answer.
-            Err(e) => state.discovery_error = Some(format!("{e:#}")),
+            Err(e) => Some(format!("{e:#}")),
+        };
+        if let Some(look) = state.looks.get_mut(index) {
+            *look = Look {
+                at: Some(Instant::now()),
+                error,
+            };
         }
     }
 
@@ -211,15 +274,14 @@ impl Fleet {
         let Some(bot) = self.lock().bots.get(name).cloned() else {
             return;
         };
-        let Some(url) = bot
-            .found
-            .url
-            .as_deref()
-            .filter(|_| bot.found.state == RUNNING)
-        else {
+        if bot.found.state != RUNNING {
             return;
+        }
+        let (token, result) = match (&bot.found.problem, &bot.found.url) {
+            (Some(problem), _) => (None, Err(anyhow!("{problem}"))),
+            (None, Some(url)) => self.ask(&bot, url).await,
+            (None, None) => return,
         };
-        let (token, result) = self.ask(name, &bot, url).await;
         let mut state = self.lock();
         // It may have been stopped or moved to another port meanwhile.
         let Some(now) = state.bots.get_mut(name).filter(|b| b.found == bot.found) else {
@@ -241,15 +303,18 @@ impl Fleet {
 
     /// Read a bot, asking `amaru-bot` for its token when the one at hand is
     /// missing or refused. Returns the token to keep.
-    async fn ask(&self, name: &str, bot: &Bot, url: &str) -> (Option<String>, Result<Reading>) {
-        if bot.token.is_some() || !bot.found.local {
+    async fn ask(&self, bot: &Bot, url: &str) -> (Option<String>, Result<Reading>) {
+        let Some(machine) = bot.found.machine.and_then(|m| self.machines.get(m)) else {
             let result = client::read(&self.http, url, bot.token.as_deref()).await;
-            let refused = result.as_ref().is_err_and(anyhow::Error::is::<Refused>);
-            if !refused || !bot.found.local {
+            return (bot.token.clone(), result);
+        };
+        if let Some(token) = &bot.token {
+            let result = client::read(&self.http, url, Some(token)).await;
+            if !result.as_ref().is_err_and(anyhow::Error::is::<Refused>) {
                 return (bot.token.clone(), result);
             }
         }
-        match amaru_bot::token(&self.settings.amaru_bot, name).await {
+        match machine.token(&bot.name).await {
             Ok(token) => {
                 let result = client::read(&self.http, url, Some(&token)).await;
                 (Some(token), result)
@@ -262,7 +327,14 @@ impl Fleet {
     /// some of them could not be asked.
     pub(crate) fn taken(&self) -> (Taken, Vec<String>) {
         let state = self.lock();
-        let looking = state.discovery_error.iter().cloned();
+        let looks = self.machines.iter().zip(&state.looks);
+        let looking = looks.filter_map(|(machine, look)| {
+            let error = look.error.as_ref()?;
+            Some(match machine.name() {
+                Some(host) => format!("{host}: {error}"),
+                None => error.clone(),
+            })
+        });
         let reading = state.bots.iter().filter_map(|(name, bot)| {
             let error = bot.error.as_ref()?;
             Some(format!("The tickets of {name} are not known: {error}"))
@@ -282,7 +354,7 @@ impl Fleet {
             let bots = state.bots.iter().filter(|(name, bot)| {
                 let answers = bot.last.is_some() && bot.error.is_none();
                 let runs = bot.found.state == RUNNING;
-                answers && runs && known.iter().all(|(k, _)| k != *name)
+                answers && runs && !told(name, bot, &state.bots, known)
             });
             bots.filter_map(|(n, b)| Some((n.clone(), b.found.url.clone()?, b.token.clone())))
                 .collect()
@@ -322,14 +394,40 @@ impl Fleet {
         )));
         let taken = taken(&state.bots);
         FleetView {
-            ready: state.looked.is_some(),
-            discovery_error: state.discovery_error.clone(),
+            ready: state.looks.iter().all(|look| look.at.is_some()),
+            machines: self.machine_views(&state),
             attention,
-            bots: state.bots.iter().map(|(n, b)| view(n, b)).collect(),
+            bots: state.bots.values().map(|b| self.bot_view(b)).collect(),
             github: self.github.as_ref().map(|g| g.view(&taken)),
             pulls: self.github.as_ref().map(|_| self.pulls.view(&taken)),
         }
     }
+
+    fn machine_views(&self, state: &State) -> Vec<MachineView> {
+        let looks = self.machines.iter().zip(&state.looks);
+        let view = |(machine, look): (&Machine, &Look)| MachineView {
+            host: machine.name().map(str::to_owned),
+            error: look.error.clone(),
+        };
+        looks.map(view).collect()
+    }
+
+    fn bot_view(&self, bot: &Bot) -> BotView {
+        let machine = bot.found.machine.and_then(|m| self.machines.get(m));
+        view(bot, machine.and_then(Machine::name))
+    }
+}
+
+/// Whether `known` has the numbers of the bot called `label`. Those of a bot
+/// that the settings file listed before its host are there without the host.
+fn told(
+    label: &str,
+    bot: &Bot,
+    bots: &BTreeMap<String, Bot>,
+    known: &[(String, Insights)],
+) -> bool {
+    let before = |k: &String| *k == bot.name && !bots.contains_key(k);
+    known.iter().any(|(k, _)| k == label || before(k))
 }
 
 /// The issues and pull requests the bots have tickets for, those of a bot
@@ -348,19 +446,23 @@ fn taken(bots: &BTreeMap<String, Bot>) -> Taken {
     taken
 }
 
-/// Take over what `amaru-bot` lists. A bot of the settings file wins over a
-/// container of the same name.
-fn merge(bots: &mut BTreeMap<String, Bot>, rows: Vec<amaru_bot::Row>) {
-    bots.retain(|name, bot| !bot.found.local || rows.iter().any(|r| &r.name == name));
+/// Take over what the `amaru-bot` of a machine lists. A bot of the settings
+/// file wins over a container of the same name.
+fn merge(bots: &mut BTreeMap<String, Bot>, rows: Vec<Row>, machine: usize, host: Option<&str>) {
+    bots.retain(|_, bot| {
+        bot.found.machine != Some(machine) || rows.iter().any(|r| r.name == bot.name)
+    });
     for row in rows {
         let found = Found {
             state: row.state,
             url: row.url,
             image: row.image,
-            local: true,
+            machine: Some(machine),
+            problem: row.problem,
         };
-        match bots.get_mut(&row.name) {
-            Some(bot) if !bot.found.local || bot.found == found => {}
+        let label = label(&row.name, host);
+        match bots.get_mut(&label) {
+            Some(bot) if bot.found.machine != Some(machine) || bot.found == found => {}
             Some(bot) => {
                 // Started, stopped or replaced: an old error says nothing now.
                 bot.found = found;
@@ -368,7 +470,7 @@ fn merge(bots: &mut BTreeMap<String, Bot>, rows: Vec<amaru_bot::Row>) {
                 bot.failing_since = None;
             }
             None => {
-                bots.insert(row.name, Bot::new(found, None));
+                bots.insert(label, Bot::new(row.name, found, None));
             }
         }
     }
@@ -422,10 +524,12 @@ fn count(reading: Option<&Reading>, state: &str) -> usize {
     reading.map_or(0, |r| r.tickets.iter().filter(|t| t.state == state).count())
 }
 
-fn view(name: &str, bot: &Bot) -> BotView {
+fn view(bot: &Bot, host: Option<&str>) -> BotView {
     let reading = bot.last.as_ref().map(|(_, r)| r);
     BotView {
-        name: name.to_owned(),
+        name: bot.name.clone(),
+        host: host.map(str::to_owned),
+        listed: bot.found.machine.is_none(),
         status: status(bot),
         error: bot.error.clone(),
         url: bot.found.url.clone(),
@@ -454,9 +558,10 @@ mod tests {
             state: RUNNING.into(),
             url: Some("http://a".into()),
             image: None,
-            local: true,
+            machine: Some(0),
+            problem: None,
         };
-        let mut bot = Bot::new(found, None);
+        let mut bot = Bot::new("a".into(), found, None);
         let now = Utc::now();
         bot.error = Some("no answer".into());
         bot.failing_since = Some(now - TimeDelta::minutes(9));
@@ -468,5 +573,27 @@ mod tests {
         );
         bot.found.state = "stopped".into();
         assert_eq!(silent("a", &bot, now + TimeDelta::hours(1)), None);
+    }
+
+    #[test]
+    fn a_listed_bot_that_moves_to_its_host_is_not_counted_twice() {
+        let row = |name: &str| Row {
+            name: name.into(),
+            state: RUNNING.into(),
+            url: None,
+            image: None,
+            problem: None,
+        };
+        let mut bots = BTreeMap::new();
+        merge(&mut bots, vec![row("camel")], 1, Some("mini"));
+        let label = "camel@mini";
+        let known = [("camel".to_owned(), Insights::default())];
+        assert!(told(label, &bots[label], &bots, &known));
+        // Another machine has a bot of that name: the numbers are its own.
+        merge(&mut bots, vec![row("camel")], 0, None);
+        assert!(!told(label, &bots[label], &bots, &known));
+        // A bot that its host lists no more goes, and no other.
+        merge(&mut bots, Vec::new(), 1, Some("mini"));
+        assert!(bots.keys().eq(["camel"]));
     }
 }

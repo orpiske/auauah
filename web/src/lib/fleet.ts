@@ -17,6 +17,10 @@ export interface Ticket {
 
 export interface Bot {
   name: string
+  /** Null on Auauah's own machine, and for a listed bot. */
+  host: string | null
+  /** The settings file lists it: nobody knows the machine. */
+  listed: boolean
   status: Status
   error: string | null
   url: string | null
@@ -88,10 +92,18 @@ export interface Pulls {
   errors: string[]
 }
 
+/** A machine where Auauah looks for bots. */
+export interface Machine {
+  /** Null is Auauah's own machine. */
+  host: string | null
+  /** Why its bots could not be listed the last time. */
+  error: string | null
+}
+
 export interface Fleet {
-  /** Whether Auauah has looked for bots at least once. */
+  /** Whether Auauah has looked for bots on every machine at least once. */
   ready: boolean
-  discovery_error: string | null
+  machines: Machine[]
   attention: Item[]
   bots: Bot[]
   /** Null when the settings turn it off. */

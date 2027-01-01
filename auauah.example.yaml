@@ -5,14 +5,27 @@
 # you trust.
 # listen: 127.0.0.1:8700
 
-# The command that finds the bots on this machine. Set it to "" to show only
-# the bots listed below.
+# The command that finds the bots on this machine. Set it to "" when there are
+# none.
 # amaru_bot: amaru-bot
+
+# Other machines with bots. Auauah runs amaru-bot there over SSH, which must
+# work with a key and without a question. The bots must accept connections from
+# the network: bind = 0.0.0.0 in ~/.config/amaru-bot/config there.
+# hosts:
+#   - name: macmini
+#     # What to give ssh; without it, the name.
+#     ssh: me@192.168.1.30
+#     # Where the bots are for Auauah and your browser; without it, the address
+#     # that ssh connects to.
+#     address: macmini.local
+#     # The command there, when it is not in the usual places.
+#     amaru_bot: /opt/amaru/bin/amaru-bot
 
 # Seconds between two reads of the bots.
 # poll_seconds: 10
 
-# Bots that amaru-bot did not start, on this machine or another one.
+# Bots that no amaru-bot above knows.
 # bots:
 #   - name: wanaku
 #     url: http://192.168.1.20:8765

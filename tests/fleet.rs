@@ -2,8 +2,8 @@
 //! Auauah against small fake bots and a fake `amaru-bot`.
 
 use auauah::{
-    fleet::{Fleet, Status},
-    settings::{GitHubSettings, ListedBot, Settings},
+    fleet::{Fleet, MachineView, Status},
+    settings::{GitHubSettings, HostSettings, ListedBot, Settings},
 };
 use axum::{
     Json, Router,
@@ -86,10 +86,8 @@ fn amaru_bot(dir: &Path, rows: &Value) -> Settings {
     let path = dir.join("amaru-bot");
     let script =
         format!("#!/bin/sh\ncase \"$1\" in\nlist) echo '{rows}' ;;\ntoken) echo made ;;\nesac\n");
-    std::fs::write(&path, script).unwrap();
-    std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
     Settings {
-        amaru_bot: path.to_str().unwrap().into(),
+        amaru_bot: executable(&path, &script),
         ..offline()
     }
 }
@@ -168,7 +166,96 @@ async fn one_wrong_token_does_not_hide_the_other_bots() {
             .unwrap()
             .contains("refused the token")
     );
-    assert!(view.discovery_error.unwrap().contains("cannot run"));
+    let here = view.machines.first().unwrap();
+    assert!(here.error.as_ref().unwrap().contains("cannot run"));
+}
+
+fn executable(path: &Path, script: &str) -> String {
+    std::fs::write(path, script).unwrap();
+    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
+    path.to_str().unwrap().into()
+}
+
+/// An `ssh` that runs the command on this machine. Nothing answers at `gone`.
+fn ssh(dir: &Path) -> String {
+    let script = "#!/bin/sh
+[ \"$1\" = -G ] && { echo 'user me'; echo 'hostname 127.0.0.1'; exit; }
+while [ \"$1\" != -- ]; do shift; done
+[ \"$2\" = gone ] && { echo 'connect to host gone: timed out' >&2; exit 255; }
+exec sh -c \"$3\"
+";
+    executable(&dir.join("ssh"), script)
+}
+
+fn host(name: &str, amaru_bot: &str) -> HostSettings {
+    HostSettings {
+        name: name.into(),
+        ssh: None,
+        address: None,
+        amaru_bot: amaru_bot.into(),
+    }
+}
+
+fn everywhere(name: &str, url: &str) -> Value {
+    row(name, &url.replace("127.0.0.1", "0.0.0.0"))
+}
+
+fn row(name: &str, url: &str) -> Value {
+    json!({ "name": name, "state": "running", "url": url, "image": null })
+}
+
+#[tokio::test]
+async fn finds_the_bots_of_other_hosts_over_ssh() {
+    let (here, _a) = bot("made", "BLOCKED").await;
+    let (there, _b) = bot("made", "IMPLEMENTING").await;
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    // Both machines have a bot `camel`; `shy` is bound to its own machine.
+    let rows = json!([everywhere("camel", &there), row("shy", &there)]);
+    let settings = Settings {
+        hosts: vec![host("mini", &amaru_bot(two.path(), &rows).amaru_bot)],
+        ssh_command: ssh(one.path()),
+        ..amaru_bot(one.path(), &json!([everywhere("camel", &here)]))
+    };
+    let fleet = Fleet::new(settings).unwrap();
+    fleet.refresh().await;
+    let view = fleet.view();
+    let bots = view.bots.iter();
+    let short: Vec<_> = bots
+        .map(|b| (b.name.as_str(), b.host.as_deref(), b.status))
+        .collect();
+    let expected = [
+        ("camel", None, Status::Idle),
+        ("camel", Some("mini"), Status::Working),
+        ("shy", Some("mini"), Status::Offline),
+    ];
+    assert_eq!(short, expected);
+    let shy = view.bots.last().unwrap();
+    assert!(shy.url.is_none() && shy.error.as_ref().unwrap().contains("bind = 0.0.0.0"));
+}
+
+#[tokio::test]
+async fn a_host_that_is_gone_says_why_and_hides_no_other() {
+    let (url, _server) = bot("made", "IMPLEMENTING").await;
+    let dir = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        hosts: vec![host("gone", "amaru-bot")],
+        ssh_command: ssh(dir.path()),
+        ..amaru_bot(dir.path(), &json!([everywhere("camel", &url)]))
+    };
+    let fleet = Fleet::new(settings).unwrap();
+    fleet.refresh().await;
+    assert_eq!(statuses(&fleet), [("camel".to_owned(), Status::Working)]);
+    let view = fleet.view();
+    let gone = MachineView {
+        host: Some("gone".into()),
+        error: Some(
+            "cannot list the bots (amaru-bot must know `list --json`): \
+             ssh gone: connect to host gone: timed out"
+                .into(),
+        ),
+    };
+    assert!(view.ready);
+    assert_eq!(view.machines.last(), Some(&gone));
 }
 
 /// The pull requests that a search of GitHub finds.

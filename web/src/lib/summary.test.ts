@@ -37,7 +37,7 @@ const github: GitHub = {
 
 const fleet = (attention: Item[], own: GitHub | null, pulls: Pulls | null = null): Fleet => ({
   ready: true,
-  discovery_error: null,
+  machines: [],
   attention,
   bots: [],
   github: own,

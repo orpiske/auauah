@@ -10,7 +10,7 @@ use auauah::{
 use clap::{Parser, Subcommand};
 use std::{path::PathBuf, sync::Arc};
 
-/// One page for all the Amaru Light bots on a machine.
+/// One page for all the Amaru Light bots.
 #[derive(Parser)]
 #[command(version, about)]
 struct Cli {

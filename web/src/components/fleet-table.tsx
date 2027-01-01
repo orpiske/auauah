@@ -8,8 +8,9 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import type { Bot, Status } from '@/lib/fleet'
+import type { Bot, Machine, Status } from '@/lib/fleet'
 import { relative, stateLabel, version } from '@/lib/format'
+import { groups, type Group } from '@/lib/machines'
 
 const STATUS: Record<
   Status,
@@ -24,7 +25,8 @@ const STATUS: Record<
   stopped: { label: 'Stopped', tone: 'muted' },
 }
 
-export function FleetTable({ bots }: { bots: Bot[] }) {
+export function FleetTable({ bots, machines }: { bots: Bot[]; machines: Machine[] }) {
+  const parts = groups(bots, machines)
   return (
     <Card>
       <CardHeader className="pb-4">
@@ -49,15 +51,30 @@ export function FleetTable({ bots }: { bots: Bot[] }) {
                 <TableHead className="max-lg:hidden">Version</TableHead>
               </TableRow>
             </TableHeader>
-            <TableBody>
-              {bots.map((bot) => (
-                <Row key={bot.name} bot={bot} />
-              ))}
-            </TableBody>
+            {parts.map((part) => (
+              <TableBody key={part.title} className="not-last:border-b not-last:border-border">
+                {parts.length > 1 && <GroupRow group={part} />}
+                {part.bots.map((bot) => (
+                  <Row key={bot.name} bot={bot} />
+                ))}
+              </TableBody>
+            ))}
           </Table>
         </div>
       )}
     </Card>
+  )
+}
+
+/** The name of a machine, above its bots. */
+function GroupRow({ group }: { group: Group }) {
+  const { title, note } = group
+  return (
+    <TableRow className="bg-muted/60">
+      <th colSpan={7} scope="rowgroup" className="px-5 py-2 text-left text-label">
+        {title} <span className="font-normal text-muted-foreground">· {note}</span>
+      </th>
+    </TableRow>
   )
 }
 
