@@ -12,6 +12,8 @@ use std::{
 /// It is also how long a bot that was started may take to answer.
 const SETTLING: Duration = Duration::from_secs(120);
 
+/// How long the page shows the token of a bot after such a start by itself.
+const FRESH: Duration = Duration::from_secs(60 * 60);
 /// The state of a bot that no `amaru-bot` has listed yet.
 const NEW: &str = "new";
 
@@ -85,6 +87,20 @@ impl Bot {
         }
     }
 
+    fn check_stopped(&self, label: &str) -> Result<()> {
+        if self.runs() {
+            bail!("{label} runs already");
+        }
+        if self.starts() {
+            bail!("{label} is being started already");
+        }
+        Ok(())
+    }
+
+    pub(super) fn is_fresh(&self) -> bool {
+        self.runs() && self.imaged_at.is_some_and(|at| at.elapsed() < FRESH)
+    }
+
     /// Why it does not run, though the person started it.
     pub(super) fn start_error(&self) -> Option<&str> {
         match &self.start {
@@ -137,14 +153,12 @@ impl Fleet {
             let Some((bot, machine)) = bot.and_then(|b| b.found.machine.map(|m| (b, m))) else {
                 bail!("No amaru-bot that Auauah asks knows {label}");
             };
-            if bot.runs() {
-                bail!("{label} runs already");
-            }
-            if bot.starts() {
-                bail!("{label} is being started already");
-            }
+            bot.check_stopped(&label)?;
             match &wanted.image {
-                Some(image) => state.images.keep(&label, image)?,
+                Some(image) => {
+                    state.images.keep(&label, image)?;
+                    bot.imaged_at = Some(Instant::now());
+                }
                 None => wanted.image = state.images.of(&label).map(str::to_owned),
             }
             bot.start = Some(Start::Asked);

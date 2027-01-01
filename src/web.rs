@@ -57,6 +57,7 @@ pub fn router(
         .route("/", get(index))
         .route("/api/fleet", get(view))
         .route("/api/fleet/start", post(start))
+        .route("/api/fleet/token", get(token))
         .nest("/api/triage", suggestions)
         .nest("/api/metrics", metrics)
         .nest("/api/safe", safe)
@@ -250,6 +251,21 @@ async fn start(State(fleet): State<Arc<Fleet>>, Json(wanted): Json<Wanted>) -> R
         Ok(()) => StatusCode::ACCEPTED.into_response(),
         Err(e) => (StatusCode::CONFLICT, format!("{e:#}")).into_response(),
     }
+}
+
+#[derive(Deserialize)]
+struct Named {
+    name: String,
+    host: Option<String>,
+}
+
+/// The token as plain text. Another site cannot read it: Auauah allows none.
+async fn token(
+    State(fleet): State<Arc<Fleet>>,
+    Query(bot): Query<Named>,
+) -> Result<Response, Failed> {
+    let token = fleet.token(&bot.name, bot.host.as_deref()).await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], token).into_response())
 }
 
 async fn index() -> Response {

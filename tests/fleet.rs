@@ -113,6 +113,8 @@ async fn finds_the_bots_of_amaru_bot_and_their_tokens() {
         ("on".to_owned(), Status::Working),
     ];
     assert_eq!(statuses(&fleet), expected);
+    assert_eq!(fleet.token("on", None).await.unwrap(), "made");
+    assert!(fleet.token("on", Some("mini")).await.is_err());
     let on = fleet.view().bots.pop().unwrap();
     assert_eq!((on.url, on.working.len()), (Some(url), 1));
     assert_eq!(on.repos, ["o/a"]);
@@ -334,6 +336,7 @@ async fn starts_a_stopped_bot_here_and_on_a_host() {
         assert_eq!(statuses(&fleet), [("camel".to_owned(), Status::Starting)]);
         let camel = started(&fleet).await;
         assert_eq!((camel.status, camel.error), (Status::Working, None));
+        assert!(!camel.fresh);
         let again = fleet.start(start_of_camel(name)).unwrap_err();
         assert!(again.to_string().contains("runs already"));
     }
@@ -416,7 +419,7 @@ async fn a_new_bot_keeps_the_image_it_was_given() {
     assert_eq!((failed.status, &failed.image), (Status::Stopped, &image));
     std::fs::write(file("ready"), "").unwrap();
     fleet.start(start_of_camel(Some("mini"))).unwrap();
-    assert_eq!(started(&fleet).await.status, Status::Working);
+    assert!(started(&fleet).await.fresh);
     let said = std::fs::read_to_string(file("said"));
     assert_eq!(said.unwrap(), "run camel --image quay.io/me/camel:1\n");
     // The image outlives Auauah.

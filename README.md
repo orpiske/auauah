@@ -48,8 +48,12 @@ it: set `<bot>.image` in the config for that. To change the image of a stopped
 bot, use **Pull new** with its name. `amaru-bot forget <bot>` takes a bot out of
 the list.
 
-Whoever can open the page can run an image of their choice on your machines, with
-your bot's GitHub token. Auauah cannot start the bots listed in `auauah.yaml`.
+**Web token** under a bot's name shows the token that the bot's own page asks for
+the first time. After **Pull new** it shows by itself for an hour.
+
+Whoever can open the page can read these tokens, and can run an image of their
+choice on your machines, with your bot's GitHub token. Auauah cannot start the
+bots listed in `auauah.yaml`.
 
 ## Bots on other machines
 
