@@ -25,6 +25,9 @@ const DISCOVERY: Duration = Duration::from_secs(30);
 const SILENCE: TimeDelta = TimeDelta::minutes(10);
 const RUNNING: &str = "running";
 
+mod start;
+use start::Start;
+
 /// Where a bot is, from `amaru-bot` or the settings file.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct Found {
@@ -51,6 +54,8 @@ struct Bot {
     error: Option<String>,
     /// When the first of the failed reads was.
     failing_since: Option<DateTime<Utc>>,
+    /// The last start from the page.
+    start: Option<Start>,
 }
 
 impl Bot {
@@ -62,6 +67,7 @@ impl Bot {
             last: None,
             error: None,
             failing_since: None,
+            start: None,
         }
     }
 }
@@ -78,6 +84,8 @@ struct State {
 struct Look {
     /// When it was, successful or not.
     at: Option<Instant>,
+    /// When the list was asked for: an older one may come in later.
+    asked: Option<Instant>,
     error: Option<String>,
 }
 
@@ -92,6 +100,8 @@ fn label(bot: &str, host: Option<&str>) -> String {
 pub enum Status {
     /// Its container does not run.
     Stopped,
+    /// The person started it, and it does not answer yet.
+    Starting,
     /// It has not been read yet.
     Connecting,
     /// It runs and did not answer the newest read.
@@ -112,6 +122,7 @@ pub struct BotView {
     /// The settings file lists it: nobody knows the machine.
     pub listed: bool,
     pub status: Status,
+    /// Why it does not answer, or could not be started.
     pub error: Option<String>,
     pub url: Option<String>,
     pub image: Option<String>,
@@ -245,15 +256,26 @@ impl Fleet {
 
     /// Look for the bots of a machine, when it is time.
     async fn discover(&self, index: usize) {
-        let Some(machine) = self.machines.get(index) else {
-            return;
-        };
         let last = self.lock().looks.get(index).and_then(|l| l.at);
         if last.is_some_and(|t| t.elapsed() < DISCOVERY) {
             return;
         }
+        self.look(index, |_| ()).await;
+    }
+
+    /// Ask a machine for its bots. `before` changes the bots known so far
+    /// right before the list is taken over, also when there is none.
+    async fn look(&self, index: usize, before: impl FnOnce(&mut BTreeMap<String, Bot>)) {
+        let Some(machine) = self.machines.get(index) else {
+            return;
+        };
+        let asked = Instant::now();
         let rows = machine.list().await;
         let mut state = self.lock();
+        before(&mut state.bots);
+        if state.looks.get(index).and_then(|l| l.asked) > Some(asked) {
+            return;
+        }
         let error = match rows {
             Ok(rows) => {
                 merge(&mut state.bots, rows, index, machine.name());
@@ -265,6 +287,7 @@ impl Fleet {
         if let Some(look) = state.looks.get_mut(index) {
             *look = Look {
                 at: Some(Instant::now()),
+                asked: Some(asked),
                 error,
             };
         }
@@ -274,7 +297,7 @@ impl Fleet {
         let Some(bot) = self.lock().bots.get(name).cloned() else {
             return;
         };
-        if bot.found.state != RUNNING {
+        if !bot.runs() {
             return;
         }
         let (token, result) = match (&bot.found.problem, &bot.found.url) {
@@ -474,10 +497,19 @@ fn merge(bots: &mut BTreeMap<String, Bot>, rows: Vec<Row>, machine: usize, host:
             }
         }
     }
+    let own = bots.values_mut();
+    for bot in own.filter(|b| b.found.machine == Some(machine)) {
+        bot.settle(host);
+    }
 }
 
 fn status(bot: &Bot) -> Status {
-    if bot.found.state != RUNNING {
+    // One that no address reaches does not get better with time.
+    let waits = !bot.runs() || (bot.error.is_some() && bot.found.problem.is_none());
+    if waits && bot.starts() {
+        return Status::Starting;
+    }
+    if !bot.runs() {
         return Status::Stopped;
     }
     if bot.error.is_some() {
@@ -531,7 +563,9 @@ fn view(bot: &Bot, host: Option<&str>) -> BotView {
         host: host.map(str::to_owned),
         listed: bot.found.machine.is_none(),
         status: status(bot),
-        error: bot.error.clone(),
+        error: bot
+            .start_error()
+            .map_or_else(|| bot.error.clone(), |e| Some(e.to_owned())),
         url: bot.found.url.clone(),
         image: bot.found.image.clone(),
         seen_at: bot.last.as_ref().map(|(at, _)| *at),

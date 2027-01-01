@@ -8,7 +8,8 @@ import {
   TableHeader,
   TableRow,
 } from '@/components/ui/table'
-import type { Bot, Machine, Status } from '@/lib/fleet'
+import { SmallButton } from '@/components/ui/small-button'
+import { useStart, type Bot, type Machine, type Status } from '@/lib/fleet'
 import { relative, stateLabel, version } from '@/lib/format'
 import { groups, type Group } from '@/lib/machines'
 
@@ -22,6 +23,7 @@ const STATUS: Record<
   needs_sign_in: { label: 'Needs sign-in', tone: 'warning' },
   offline: { label: 'Not answering', tone: 'destructive' },
   connecting: { label: 'Connecting', tone: 'muted' },
+  starting: { label: 'Starting', tone: 'info' },
   stopped: { label: 'Stopped', tone: 'muted' },
 }
 
@@ -116,7 +118,8 @@ function Row({ bot }: { bot: Bot }) {
 }
 
 function Name({ bot }: { bot: Bot }) {
-  if (!bot.url || bot.status === 'stopped') return <span className="font-medium">{bot.name}</span>
+  if (!bot.url || bot.status === 'stopped' || bot.status === 'starting')
+    return <span className="font-medium">{bot.name}</span>
   return (
     <a
       href={bot.url}
@@ -138,7 +141,15 @@ function Work({ bot }: { bot: Bot }) {
       </span>
     )
   }
-  if (bot.status === 'stopped' || bot.working.length === 0) {
+  if (bot.status === 'stopped') return <StartBot bot={bot} />
+  if (bot.status === 'starting') {
+    return (
+      <span className="text-muted-foreground">
+        It can take some minutes when its image has to be downloaded.
+      </span>
+    )
+  }
+  if (bot.working.length === 0) {
     return <span className="text-muted-foreground">Nothing</span>
   }
   return (
@@ -159,5 +170,26 @@ function Work({ bot }: { bot: Bot }) {
         </li>
       ))}
     </ul>
+  )
+}
+
+function StartBot({ bot }: { bot: Bot }) {
+  const start = useStart(bot)
+  const problem = start.error?.message ?? bot.error
+  return (
+    <div className="flex flex-col items-start gap-1.5">
+      <SmallButton
+        onClick={() => start.mutate()}
+        busy={start.isPending}
+        label={`Start ${bot.name}`}
+      >
+        Start
+      </SmallButton>
+      {problem && (
+        <p role="alert" className="text-label font-normal whitespace-pre-line text-destructive">
+          {problem}
+        </p>
+      )}
+    </div>
   )
 }

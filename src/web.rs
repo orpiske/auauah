@@ -56,6 +56,7 @@ pub fn router(
     Router::new()
         .route("/", get(index))
         .route("/api/fleet", get(view))
+        .route("/api/fleet/start", post(start))
         .nest("/api/triage", suggestions)
         .nest("/api/metrics", metrics)
         .nest("/api/safe", safe)
@@ -242,6 +243,22 @@ impl IntoResponse for Failed {
 
 async fn view(State(fleet): State<Arc<Fleet>>) -> Json<FleetView> {
     Json(fleet.view())
+}
+
+/// A bot to start, by its name on its machine.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Stopped {
+    name: String,
+    /// `None` is Auauah's own machine.
+    host: Option<String>,
+}
+
+async fn start(State(fleet): State<Arc<Fleet>>, Json(bot): Json<Stopped>) -> Response {
+    match fleet.start(&bot.name, bot.host.as_deref()) {
+        Ok(()) => StatusCode::ACCEPTED.into_response(),
+        Err(e) => (StatusCode::CONFLICT, format!("{e:#}")).into_response(),
+    }
 }
 
 async fn index() -> Response {

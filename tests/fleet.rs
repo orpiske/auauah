@@ -2,7 +2,7 @@
 //! Auauah against small fake bots and a fake `amaru-bot`.
 
 use auauah::{
-    fleet::{Fleet, MachineView, Status},
+    fleet::{BotView, Fleet, MachineView, Status},
     settings::{GitHubSettings, HostSettings, ListedBot, Settings},
 };
 use axum::{
@@ -256,6 +256,114 @@ async fn a_host_that_is_gone_says_why_and_hides_no_other() {
     };
     assert!(view.ready);
     assert_eq!(view.machines.last(), Some(&gone));
+}
+
+/// An `amaru-bot` with the bot `camel`, which `run` starts at `url` by way of
+/// the shell command `how`.
+fn startable(dir: &Path, url: &str, how: &str) -> String {
+    let here = dir.display();
+    let off = json!([{ "name": "camel", "state": "stopped", "url": null, "image": null }]);
+    let on = json!([everywhere("camel", url)]);
+    let script = format!(
+        "#!/bin/sh\ncase \"$1 $2\" in\n'list --json') \
+         [ -f {here}/on ] && echo '{on}' || echo '{off}' ;;\n\
+         'token camel') echo made ;;\n'run camel') {how} ;;\nesac\n"
+    );
+    executable(
+        &dir.join("amaru-bot"),
+        &script.replace("DIR", &here.to_string()),
+    )
+}
+
+/// The bot once it is no longer starting.
+async fn started(fleet: &Arc<Fleet>) -> BotView {
+    for _ in 0..100 {
+        let bot = fleet.view().bots.pop().unwrap();
+        if bot.status != Status::Starting {
+            return bot;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+    }
+    panic!("it still starts");
+}
+
+/// The settings with `command` as the `amaru-bot` of `name`, a host or this
+/// machine.
+fn on_machine(dir: &Path, name: Option<&str>, command: String) -> Settings {
+    match name {
+        None => Settings {
+            amaru_bot: command,
+            ..offline()
+        },
+        Some(name) => Settings {
+            amaru_bot: String::new(),
+            hosts: vec![host(name, &command)],
+            ssh_command: ssh(dir),
+            ..offline()
+        },
+    }
+}
+
+#[tokio::test]
+async fn starts_a_stopped_bot_here_and_on_a_host() {
+    let (url, _server) = bot("made", "IMPLEMENTING").await;
+    for name in [None, Some("mini")] {
+        let dir = tempfile::tempdir().unwrap();
+        // It fails when it is run twice.
+        let command = startable(
+            dir.path(),
+            &url,
+            "sleep 0.2; mkdir DIR/once && touch DIR/on",
+        );
+        let settings = on_machine(dir.path(), name, command);
+        let fleet = Fleet::new(settings).unwrap();
+        fleet.refresh().await;
+        assert_eq!(statuses(&fleet), [("camel".to_owned(), Status::Stopped)]);
+        assert!(fleet.start("camel", Some("other")).is_err());
+        fleet.start("camel", name).unwrap();
+        fleet.start("camel", name).unwrap();
+        assert_eq!(statuses(&fleet), [("camel".to_owned(), Status::Starting)]);
+        let camel = started(&fleet).await;
+        assert_eq!((camel.status, camel.error), (Status::Working, None));
+        let again = fleet.start("camel", name).unwrap_err();
+        assert!(again.to_string().contains("runs already"));
+    }
+}
+
+#[tokio::test]
+async fn a_bot_that_does_not_start_says_why_and_can_be_started_again() {
+    let (url, _server) = bot("made", "IMPLEMENTING").await;
+    let dir = tempfile::tempdir().unwrap();
+    let how = "[ -f DIR/ready ] && touch DIR/on || { echo 'no image for camel' >&2; exit 1; }";
+    let settings = Settings {
+        amaru_bot: startable(dir.path(), &url, how),
+        ..offline()
+    };
+    let fleet = Fleet::new(settings).unwrap();
+    fleet.refresh().await;
+    fleet.start("camel", None).unwrap();
+    let camel = started(&fleet).await;
+    assert_eq!(camel.status, Status::Stopped);
+    assert!(camel.error.unwrap().contains("no image for camel"));
+    std::fs::write(dir.path().join("ready"), "").unwrap();
+    fleet.start("camel", None).unwrap();
+    let camel = started(&fleet).await;
+    assert_eq!((camel.status, camel.error), (Status::Working, None));
+}
+
+#[tokio::test]
+async fn a_bot_that_stops_right_after_its_start_is_not_just_stopped() {
+    let dir = tempfile::tempdir().unwrap();
+    let settings = Settings {
+        amaru_bot: startable(dir.path(), "http://127.0.0.1:1", "true"),
+        ..offline()
+    };
+    let fleet = Fleet::new(settings).unwrap();
+    fleet.refresh().await;
+    fleet.start("camel", None).unwrap();
+    let camel = started(&fleet).await;
+    assert_eq!(camel.status, Status::Stopped);
+    assert!(camel.error.unwrap().contains("stopped again"));
 }
 
 /// The pull requests that a search of GitHub finds.

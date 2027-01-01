@@ -1,8 +1,15 @@
-import { queryOptions } from '@tanstack/react-query'
+import { queryOptions, useMutation, useQueryClient } from '@tanstack/react-query'
 import { reachableFleet } from './links'
 
 export type Status =
-  'stopped' | 'connecting' | 'offline' | 'needs_setup' | 'needs_sign_in' | 'working' | 'idle'
+  | 'stopped'
+  | 'starting'
+  | 'connecting'
+  | 'offline'
+  | 'needs_setup'
+  | 'needs_sign_in'
+  | 'working'
+  | 'idle'
 
 export type Kind =
   'offline' | 'setup' | 'sign_in' | 'question' | 'approval' | 'input' | 'blocked' | 'review'
@@ -22,6 +29,7 @@ export interface Bot {
   /** The settings file lists it: nobody knows the machine. */
   listed: boolean
   status: Status
+  /** Why it does not answer, or could not be started. */
   error: string | null
   url: string | null
   image: string | null
@@ -121,3 +129,22 @@ export const fleetQuery = queryOptions({
   refetchInterval: 5_000,
   retry: false,
 })
+
+/** Start a stopped bot. The fleet tells how it goes. */
+export function useStart({ name, host }: Bot) {
+  const client = useQueryClient()
+  return useMutation({
+    mutationFn: async () => {
+      const response = await fetch('/api/fleet/start', {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name, host }),
+      })
+      if (!response.ok) {
+        throw new Error((await response.text()) || `Auauah answered ${response.status}`)
+      }
+      // The button stays busy until the bot is shown as starting.
+      await client.invalidateQueries({ queryKey: fleetQuery.queryKey })
+    },
+  })
+}

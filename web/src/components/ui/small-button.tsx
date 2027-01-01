@@ -11,17 +11,21 @@ export function SmallButton({
   busy = false,
   expanded,
   primary = false,
+  label,
 }: {
   children: ReactNode
   onClick: () => void
   busy?: boolean
   expanded?: boolean
   primary?: boolean
+  /** What a screen reader says, when the text alone is not clear. */
+  label?: string
 }) {
   return (
     <button
       type="button"
       onClick={() => !busy && onClick()}
+      aria-label={label}
       aria-disabled={busy}
       aria-expanded={expanded}
       className={cn(
