@@ -2,12 +2,15 @@
 //! unknown fields are ignored and missing ones get a default.
 
 use crate::metrics::{Insights, Period};
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, bail};
 use chrono::{DateTime, SecondsFormat, Utc};
 use reqwest::StatusCode;
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use serde_json::Value;
-use std::time::Duration;
+use std::{
+    io::{self, ErrorKind},
+    time::Duration,
+};
 
 const TIMEOUT: Duration = Duration::from_secs(5);
 /// Tickets on one page at most, as the bots allow.
@@ -26,6 +29,92 @@ impl std::fmt::Display for Refused {
 }
 
 impl std::error::Error for Refused {}
+
+/// Nothing answered at the bot's address.
+#[derive(Debug)]
+pub struct Unreachable {
+    /// Host and port.
+    at: String,
+    why: Why,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Why {
+    Timeout,
+    UnknownName,
+    NothingListens,
+    NoRoute,
+    /// The system's own words.
+    Other(String),
+}
+
+impl std::fmt::Display for Unreachable {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let at = &self.at;
+        match &self.why {
+            Why::Timeout => write!(f, "No answer in time from {at}"),
+            Why::UnknownName => write!(f, "Cannot find {at}: the name is not known"),
+            Why::NothingListens => write!(f, "{at} refuses connections"),
+            Why::NoRoute => write!(f, "No way to {at}"),
+            Why::Other(why) => write!(f, "Cannot reach {at}: {why}"),
+        }
+    }
+}
+
+impl std::error::Error for Unreachable {}
+
+impl Unreachable {
+    fn new(url: &str, error: &reqwest::Error) -> Self {
+        let at = url.split_once("://").map_or(url, |(_, rest)| rest);
+        Self {
+            at: at.trim_end_matches('/').to_owned(),
+            why: Why::of(error),
+        }
+    }
+
+    /// What to look at when the bot is on another host and runs.
+    pub const fn hint(&self) -> Option<&'static str> {
+        match self.why {
+            Why::UnknownName => Some("Set the address of the host in auauah.yaml"),
+            // `amaru-bot` lists the bind of its config, not the container's.
+            Why::NothingListens => {
+                Some("If bind was changed after the bot started, restart the bot")
+            }
+            Why::NoRoute if cfg!(target_os = "macos") => Some(
+                "macOS may keep Auauah from the local network: allow it in System Settings, \
+                 Privacy & Security, Local Network. Or a firewall on the host blocks the port",
+            ),
+            Why::Timeout | Why::NoRoute => Some("A firewall on the host may block the port"),
+            Why::Other(_) => None,
+        }
+    }
+}
+
+impl Why {
+    fn of(error: &reqwest::Error) -> Self {
+        if error.is_timeout() {
+            return Self::Timeout;
+        }
+        let first: &dyn std::error::Error = error;
+        let causes = std::iter::successors(first.source(), |e| e.source());
+        let mut last = String::from("the connection broke");
+        for cause in causes {
+            last = cause.to_string();
+            // The HTTP client has no type for it.
+            if last.starts_with("dns error") {
+                return Self::UnknownName;
+            }
+            match cause.downcast_ref::<io::Error>().map(io::Error::kind) {
+                Some(ErrorKind::ConnectionRefused) => return Self::NothingListens,
+                Some(ErrorKind::HostUnreachable | ErrorKind::NetworkUnreachable) => {
+                    return Self::NoRoute;
+                }
+                _ => {}
+            }
+        }
+        Self::Other(last)
+    }
+}
 
 #[derive(Clone, Debug, Default, Deserialize)]
 #[serde(default)]
@@ -181,13 +270,8 @@ async fn get<T: DeserializeOwned>(
     if let Some(token) = token {
         request = request.bearer_auth(token);
     }
-    let response = request.send().await.map_err(|e| {
-        if e.is_timeout() {
-            anyhow!("No answer in time")
-        } else {
-            anyhow!("Cannot be reached")
-        }
-    })?;
+    let sent = request.send().await;
+    let response = sent.map_err(|e| Unreachable::new(url, &e))?;
     match response.status() {
         StatusCode::UNAUTHORIZED => Err(Refused.into()),
         status if !status.is_success() => bail!("The bot answered {status}"),
@@ -204,5 +288,29 @@ impl Reading {
     pub fn works_on(&self, ticket: &Ticket) -> bool {
         let mut states = self.info.states.iter();
         ticket.state != "QUEUED" && states.any(|s| s.active && s.name == ticket.state)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn says_why_nothing_answers() {
+        let http = http().unwrap();
+        let why = async |url: &str| {
+            let error = read(&http, url, None).await.unwrap_err();
+            error.downcast::<Unreachable>().unwrap()
+        };
+        // A port that was free a moment ago.
+        let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let at = free.local_addr().unwrap().to_string();
+        drop(free);
+        let refused = why(&format!("http://{at}/")).await;
+        assert_eq!(refused.why, Why::NothingListens);
+        assert_eq!(refused.to_string(), format!("{at} refuses connections"));
+        let unknown = why("http://mercury.invalid:8766").await;
+        assert_eq!(unknown.why, Why::UnknownName);
+        assert!(unknown.to_string().contains("mercury.invalid:8766"));
     }
 }

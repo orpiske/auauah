@@ -236,6 +236,27 @@ async fn finds_the_bots_of_other_hosts_over_ssh() {
 }
 
 #[tokio::test]
+async fn a_bot_that_refuses_connections_gets_advice_on_another_host_only() {
+    let (url, server) = bot("made", "IMPLEMENTING").await;
+    server.abort();
+    let _ = server.await;
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let rows = json!([everywhere("camel", &url)]);
+    let settings = Settings {
+        hosts: vec![host("mini", &amaru_bot(two.path(), &rows).amaru_bot)],
+        ssh_command: ssh(one.path()),
+        ..amaru_bot(one.path(), &rows)
+    };
+    let fleet = Fleet::new(settings).unwrap();
+    fleet.refresh().await;
+    let errors: Vec<_> = fleet.view().bots.into_iter().map(|b| b.error).collect();
+    let refuses = format!("{} refuses connections", url.replace("http://", ""));
+    let advice = "If bind was changed after the bot started, restart the bot";
+    let expected = [refuses.clone(), format!("{refuses}. {advice}")];
+    assert_eq!(errors, expected.map(Some));
+}
+
+#[tokio::test]
 async fn a_host_that_is_gone_says_why_and_hides_no_other() {
     let (url, _server) = bot("made", "IMPLEMENTING").await;
     let dir = tempfile::tempdir().unwrap();
