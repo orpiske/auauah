@@ -3,7 +3,7 @@
 use crate::{
     amaru_bot::{Machine, Row},
     attention,
-    client::{self, Reading, Refused},
+    client::{self, Reading, Refused, Unreachable},
     github::{self, GitHub, GitHubView, Taken},
     metrics::{Insights, Period},
     pulls::{Pulls, PullsView},
@@ -334,9 +334,20 @@ impl Fleet {
                 now.failing_since = None;
             }
             Err(e) => {
-                now.error = Some(format!("{e:#}"));
+                now.error = Some(self.why(&bot, &e));
                 now.failing_since.get_or_insert_with(Utc::now);
             }
+        }
+    }
+
+    /// Why a read failed, and for a bot on another host what to look at.
+    fn why(&self, bot: &Bot, error: &anyhow::Error) -> String {
+        let machine = bot.found.machine.and_then(|m| self.machines.get(m));
+        let host = machine.and_then(Machine::name);
+        let unreachable = host.and_then(|_| error.downcast_ref::<Unreachable>());
+        match unreachable.and_then(Unreachable::hint) {
+            Some(hint) => format!("{error:#}. {hint}"),
+            None => format!("{error:#}"),
         }
     }
 

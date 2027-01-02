@@ -89,6 +89,16 @@ click a link. Each machine needs three things:
    `~/.config/amaru-bot/config` there, then run `amaru-bot restart <bot>` for
    each one.
 
+When `amaru-bot` lists a bot and Auauah cannot read it, the page tells the
+address it tried and why that failed:
+
+- **refuses connections**: the bot most likely started before you changed
+  `bind`, so it still listens only on its own machine. Restart it.
+- **the name is not known**: set `address` of the host to its IP address.
+- **No way to** or **No answer in time**: a firewall there may block the bots'
+  ports. When Auauah runs on macOS, also allow it in System Settings, Privacy &
+  Security, Local Network.
+
 To start bots on a Linux machine with rootless Podman, run
 `loginctl enable-linger` there once. Without it, Linux may stop them when
 Auauah's SSH session ends. What the config gets with a command, such as
