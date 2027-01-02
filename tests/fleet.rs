@@ -182,8 +182,9 @@ fn executable(path: &Path, script: &str) -> String {
 fn ssh(dir: &Path) -> String {
     let script = "#!/bin/sh
 [ \"$1\" = -G ] && { echo 'user me'; echo 'hostname 127.0.0.1'; exit; }
-while [ \"$1\" != -- ]; do shift; done
+while [ \"$1\" != -- ]; do [ \"$1\" = -L ] && way=$2; shift; done
 [ \"$2\" = gone ] && { echo 'connect to host gone: timed out' >&2; exit 255; }
+[ -n \"$way\" ] && exec python3 \"${0%/*}/forward.py\" \"$way\"
 exec sh -c \"$3\"
 ";
     executable(&dir.join("ssh"), script)
@@ -254,6 +255,44 @@ async fn a_bot_that_refuses_connections_gets_advice_on_another_host_only() {
     let advice = "If bind was changed after the bot started, restart the bot";
     let expected = [refuses.clone(), format!("{refuses}. {advice}")];
     assert_eq!(errors, expected.map(Some));
+}
+
+/// What `ssh -L` does, for the `local:port:remote:port` in its argument.
+const FORWARD: &str = "
+import socket, sys, threading
+at, port, to, there = sys.argv[1].split(':')
+def copy(a, b):
+    while data := a.recv(65536): b.sendall(data)
+    b.shutdown(socket.SHUT_WR)
+server = socket.create_server((at, int(port)))
+while True:
+    a = server.accept()[0]
+    b = socket.create_connection((to, int(there)))
+    for pair in (a, b), (b, a): threading.Thread(target=copy, args=pair, daemon=True).start()
+";
+
+#[tokio::test]
+async fn reads_a_bot_through_ssh_when_the_network_does_not_lead_there() {
+    let (url, _server) = bot("made", "IMPLEMENTING").await;
+    let (one, two) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(one.path().join("forward.py"), FORWARD).unwrap();
+    let rows = json!([everywhere("camel", &url)]);
+    let mut mini = host("mini", &amaru_bot(two.path(), &rows).amaru_bot);
+    mini.address = Some("mini.invalid".into());
+    let settings = Settings {
+        amaru_bot: String::new(),
+        hosts: vec![mini],
+        ssh_command: ssh(one.path()),
+        ..offline()
+    };
+    let fleet = Fleet::new(settings).unwrap();
+    for _ in 0..2 {
+        fleet.refresh().await;
+        assert_eq!(statuses(&fleet), [("camel".to_owned(), Status::Working)]);
+    }
+    // The browser may know the way: its link stays.
+    let link = fleet.view().bots.pop().unwrap().url;
+    assert_eq!(link, Some(url.replace("127.0.0.1", "mini.invalid")));
 }
 
 #[tokio::test]

@@ -359,18 +359,46 @@ impl Fleet {
             return (bot.token.clone(), result);
         };
         if let Some(token) = &bot.token {
-            let result = client::read(&self.http, url, Some(token)).await;
+            let result = self.reach(machine, url, token).await;
             if !result.as_ref().is_err_and(anyhow::Error::is::<Refused>) {
                 return (bot.token.clone(), result);
             }
         }
         match machine.token(&bot.name).await {
             Ok(token) => {
-                let result = client::read(&self.http, url, Some(&token)).await;
+                let result = self.reach(machine, url, &token).await;
                 (Some(token), result)
             }
             Err(e) => (None, Err(e)),
         }
+    }
+
+    /// Read the bot at `url`, through SSH when nothing answers there: a
+    /// browser may reach it while this program may not. macOS, for example,
+    /// has programs ask before they use the local network, but not `ssh`.
+    async fn reach(&self, machine: &Machine, url: &str, token: &str) -> Result<Reading> {
+        let read = async |url: &str| client::read(&self.http, url, Some(token)).await;
+        let failed = |r: &Result<Reading>| r.as_ref().is_err_and(anyhow::Error::is::<Unreachable>);
+        if let Some(local) = machine.tunnel(url) {
+            let through = read(&local).await;
+            if !failed(&through) {
+                return through;
+            }
+            machine.close_tunnel(url);
+        }
+        let direct = read(url).await;
+        if !failed(&direct) {
+            return direct;
+        }
+        let Some(local) = machine.open_tunnel(url).await else {
+            return direct;
+        };
+        let through = read(&local).await;
+        if failed(&through) {
+            machine.close_tunnel(url);
+            return direct;
+        }
+        through
     }
 
     /// The token that the page of the bot called `label` asks for.
@@ -419,8 +447,13 @@ impl Fleet {
                 let runs = bot.found.state == RUNNING;
                 answers && runs && !told(name, bot, &state.bots, known)
             });
-            bots.filter_map(|(n, b)| Some((n.clone(), b.found.url.clone()?, b.token.clone())))
-                .collect()
+            bots.filter_map(|(n, b)| {
+                let url = b.found.url.clone()?;
+                let machine = b.found.machine.and_then(|m| self.machines.get(m));
+                let tunnel = machine.and_then(|m| m.tunnel(&url));
+                Some((n.clone(), tunnel.unwrap_or(url), b.token.clone()))
+            })
+            .collect()
         };
         let said = bots.into_iter().map(async |(name, url, token)| {
             let said = client::insights(&self.http, &url, token.as_deref(), period).await;

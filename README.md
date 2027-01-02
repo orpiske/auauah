@@ -89,8 +89,9 @@ click a link. Each machine needs three things:
    `~/.config/amaru-bot/config` there, then run `amaru-bot restart <bot>` for
    each one.
 
-When `amaru-bot` lists a bot and Auauah cannot read it, the page tells the
-address it tried and why that failed:
+When Auauah cannot reach a bot over the network, it reads it through SSH. So a
+bot can look fine on the page while its link does not open. When SSH does not
+lead there either, the page tells the address it tried and why that failed:
 
 - **refuses connections**: the bot most likely started before you changed
   `bind`, so it still listens only on its own machine. Restart it.

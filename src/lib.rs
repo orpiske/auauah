@@ -12,4 +12,5 @@ mod pulls;
 pub mod safe;
 pub mod settings;
 pub mod triage;
+mod tunnel;
 pub mod web;

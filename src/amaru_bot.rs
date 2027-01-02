@@ -1,7 +1,10 @@
 //! `amaru-bot`, the command that runs the bots' containers, on this machine
 //! or on a host that SSH reaches.
 
-use crate::settings::{HostSettings, Settings};
+use crate::{
+    settings::{HostSettings, Settings},
+    tunnel::Tunnels,
+};
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use std::{net::IpAddr, process::Stdio, time::Duration};
@@ -45,6 +48,7 @@ pub struct Machine {
     /// One start at a time. It has a connection of its own: the bots that
     /// run are not to wait for it.
     start_turn: Mutex<()>,
+    tunnels: Tunnels,
 }
 
 impl Machine {
@@ -56,6 +60,7 @@ impl Machine {
             ssh: settings.ssh_command.clone(),
             turn: Mutex::new(()),
             start_turn: Mutex::new(()),
+            tunnels: Tunnels::default(),
         };
         let here = Some(&settings.amaru_bot).filter(|c| !c.is_empty());
         let here = here.map(|command| machine(command, None));
@@ -90,7 +95,37 @@ impl Machine {
                 Some(address) => place(row, address),
             }
         }
+        let urls: Vec<&str> = rows.iter().filter_map(|r| r.url.as_deref()).collect();
+        self.tunnels.keep(&urls);
         Ok(rows)
+    }
+
+    /// The address on this machine that leads to the bot at `url` through
+    /// SSH, when there is such a way.
+    pub fn tunnel(&self, url: &str) -> Option<String> {
+        self.tunnels.to(url)
+    }
+
+    /// Open a way through SSH to the bot at `url`. `None` on this machine, or
+    /// when it does not work.
+    pub async fn open_tunnel(&self, url: &str) -> Option<String> {
+        let host = self.host.as_ref()?;
+        let _turn = self.turn.lock().await;
+        self.tunnels.open(url, self.ssh(), host.target()).await
+    }
+
+    /// The way to `url` leads nowhere.
+    pub fn close_tunnel(&self, url: &str) {
+        self.tunnels.failed(url);
+    }
+
+    /// `ssh` with the options that every use needs.
+    fn ssh(&self) -> Command {
+        let mut ssh = Command::new(&self.ssh);
+        // Never ask for a password: nobody is there to type it.
+        ssh.args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
+            .args(["-o", "LogLevel=ERROR"]);
+        ssh
     }
 
     /// The token the bot's API asks for.
@@ -141,10 +176,8 @@ impl Machine {
             self.command,
             args.join(" ")
         );
-        let mut ssh = Command::new(&self.ssh);
-        // Never ask for a password: nobody is there to type it.
-        ssh.args(["-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10"])
-            .args(["-o", "LogLevel=ERROR", "--", host.target()])
+        let mut ssh = self.ssh();
+        ssh.args(["--", host.target()])
             // The person's shell there may not be a POSIX one.
             .arg(format!("sh -c {}", quoted(&script)));
         output(&mut ssh, &format!("ssh {}", host.target()), limit).await
